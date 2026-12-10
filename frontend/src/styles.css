@@ -1057,3 +1057,11 @@ td select { padding: 4px 8px; }
   .maps-results { width: 100%; max-height: none; }
   .maps-frame iframe { min-height: 300px; }
 }
+.maps-area { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--warn-bg); }
+.maps-area-note { margin: 0 0 8px; font-size: .85rem; color: var(--warn-text); }
+.maps-area-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.maps-area-row input {
+  flex: 1; min-width: 180px; border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px;
+  background: var(--surface); color: var(--text);
+}
+.maps-area-row .primary { border-radius: 999px; }
