@@ -57,6 +57,9 @@ def current_agent():
     return g.agent
 
 
+SUSPENDED_MESSAGE = "Your account is suspended. Contact an admin to grant you access."
+
+
 def has_staff_access():
     """True for the shared agent login, or a signed-in user allowed the Agent tools
     (an admin, a super admin, or someone a super admin granted access to)."""
@@ -85,7 +88,10 @@ def agent_required(view):
     def wrapper(*args, **kwargs):
         if has_staff_access():
             return view(*args, **kwargs)
-        if current_user() is not None:   # signed in, but no access (or it was removed)
+        user = current_user()
+        if user is not None and user.agent_suspended:
+            return jsonify({"error": SUSPENDED_MESSAGE, "suspended": True}), 403
+        if user is not None:   # signed in, but no access (or it was removed)
             return jsonify({"error": "You don't have access to the Agent tools. "
                                      "Ask a super admin for access."}), 403
         return unauthorized()

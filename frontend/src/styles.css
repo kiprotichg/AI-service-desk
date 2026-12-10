@@ -426,6 +426,9 @@ td select { padding: 4px 8px; }
 .access-email { font-size: .875rem; overflow-wrap: anywhere; }
 .access-status { font-size: .75rem; color: var(--muted); }
 .access-status.ready { color: var(--success, #15803d); }
+.access-status.suspended { color: var(--danger); }
+.access-list .access-actions { display: flex; flex-direction: row; gap: 6px; flex-shrink: 0; }
+.suspended-text { margin: 4px 0 16px; line-height: 1.5; }
 .segmented { display: flex; gap: 4px; padding: 3px; border-radius: 12px; background: var(--surface-2); flex-wrap: wrap; }
 .segmented button {
   flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;

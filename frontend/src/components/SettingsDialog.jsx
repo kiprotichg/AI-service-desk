@@ -68,6 +68,7 @@ const ACCESS_STATUS = {
   ready: "Can use Agent tools",
   unconfirmed: "Waiting for them to confirm their email",
   no_account: "No account yet: they need to register with this email",
+  suspended: "Suspended: Tickets and Analytics are blocked",
 };
 
 /** Super admins only: who else may see the Agent tools (Tickets, Analytics). */
@@ -102,6 +103,16 @@ function AgentAccessSettings() {
     setBusy(false);
   }
 
+  async function toggleSuspend(g) {
+    setError("");
+    try {
+      const entry = await api.suspendAccess(g.email, !g.suspended);
+      setGrants((list) => list.map((x) => (x.email === entry.email ? entry : x)));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function revoke(target) {
     if (!window.confirm(`Remove Agent tools access for ${target}?`)) return;
     setError("");
@@ -117,8 +128,9 @@ function AgentAccessSettings() {
     <section className="setting">
       <span className="setting-label">Agent access</span>
       <p className="setting-hint">People listed here open Tickets and Analytics from the sidebar
-        with their own account, once they've confirmed their email. Removing someone takes
-        effect straight away. This doesn't give them private HR or payroll data.</p>
+        with their own account, once they've confirmed their email. Suspend blocks them but
+        keeps them on the list; Remove takes them off. Both take effect straight away. This
+        doesn't give them private HR or payroll data.</p>
       <form className="access-add" onSubmit={grant}>
         <input type="text" value={email} onChange={(e) => setEmail(e.target.value)}
           placeholder="name@company.com (several: separate with commas)"
@@ -137,8 +149,13 @@ function AgentAccessSettings() {
                   <span className="access-email">{g.email}</span>
                   <span className={`access-status ${g.status}`}>{ACCESS_STATUS[g.status]}</span>
                 </div>
-                <button type="button" className="ghost" onClick={() => revoke(g.email)}
-                  aria-label={`Remove access for ${g.email}`}>Remove</button>
+                <div className="access-actions">
+                  <button type="button" className="ghost" onClick={() => toggleSuspend(g)}
+                    aria-label={`${g.suspended ? "Restore" : "Suspend"} access for ${g.email}`}>
+                    {g.suspended ? "Restore" : "Suspend"}</button>
+                  <button type="button" className="ghost" onClick={() => revoke(g.email)}
+                    aria-label={`Remove access for ${g.email}`}>Remove</button>
+                </div>
               </li>
             ))}
           </ul>

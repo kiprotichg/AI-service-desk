@@ -12,7 +12,8 @@ bp = Blueprint("access", __name__, url_prefix="/api/access")
 def _entry(grant):
     """The grant, plus whether that person has an account and has confirmed its email."""
     user = User.query.filter_by(email=grant.email).first()
-    status = ("no_account" if user is None
+    status = ("suspended" if grant.suspended
+              else "no_account" if user is None
               else "ready" if user.has_agent_access else "unconfirmed")
     return {**grant.to_dict(), "status": status}
 
@@ -37,6 +38,21 @@ def grant_access():
         db.session.add(grant)
         db.session.commit()
     return jsonify(_entry(grant)), 201
+
+
+@bp.patch("/<path:email>")
+@super_admin_required
+def update_access(email):
+    """Suspend ({"suspended": true}) or restore ({"suspended": false}) someone's access."""
+    grant = AccessGrant.query.filter_by(email=_clean_email(email)).first()
+    if grant is None:
+        return jsonify({"error": "That email doesn't have access"}), 404
+    suspended = (request.get_json(silent=True) or {}).get("suspended")
+    if not isinstance(suspended, bool):
+        return jsonify({"error": "Send suspended: true or false"}), 400
+    grant.suspended = suspended
+    db.session.commit()
+    return jsonify(_entry(grant))
 
 
 @bp.delete("/<path:email>")

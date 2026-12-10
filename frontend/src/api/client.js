@@ -139,6 +139,9 @@ export const api = {
   // super admins: who may see the Agent tools
   listAccess: () => userRequest("/access"),
   grantAccess: (email) => userRequest("/access", { method: "POST", body: { email } }),
+  /** Suspend (true) or restore (false) someone's access without removing them. */
+  suspendAccess: (email, suspended) =>
+    userRequest(`/access/${encodeURIComponent(email)}`, { method: "PATCH", body: { suspended } }),
   revokeAccess: (email) =>
     userRequest(`/access/${encodeURIComponent(email)}`, { method: "DELETE" }),
   claimChats: (tokens) =>

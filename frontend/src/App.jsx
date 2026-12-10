@@ -24,7 +24,7 @@ import HelpDeskButton, { openHelpdesk } from "./components/HelpDeskButton.jsx";
 import AuthPage from "./components/AuthPage.jsx";
 import Menu from "./components/Menu.jsx";
 import ShareDialog from "./components/ShareDialog.jsx";
-import { PromptDialog } from "./components/Dialog.jsx";
+import Dialog, { PromptDialog } from "./components/Dialog.jsx";
 
 const isNarrow = () => window.matchMedia("(max-width: 767px)").matches;
 const byName = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
@@ -53,6 +53,7 @@ export default function App() {
   // "Agent sign in" from the profile menu: show the shared agent sign-in form even to
   // someone whose account already opens the Agent tools.
   const [agentFormOpen, setAgentFormOpen] = useState(false);
+  const [suspendedOpen, setSuspendedOpen] = useState(false);   // "account is suspended" pop-up
   const [toast, setToast] = useState(null);             // e.g. the sign-in greeting
   const [projects, setProjects] = useState(null);       // null until signed in (they need an account)
   const [temporary, setTemporary] = useState(false);    // next new chat isn't saved
@@ -365,6 +366,29 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToast(null), 5000);
   }
 
+  /**
+   * Open Tickets or Analytics (form: the agent sign-in form). Checks the account first,
+   * so a suspension made since the page loaded applies straight away.
+   */
+  async function openAgentView(next, { form = false } = {}) {
+    closeOnPhone();
+    let current = user;
+    if (user) {
+      try {
+        current = await api.me();
+        setUser(current);
+        userSession.update({ ...userSession.get(), user: current });
+      } catch { /* offline: go by what we have; a 401 signs out on its own */ }
+    }
+    if (current?.agent_suspended) {
+      setSuspendedOpen(true);
+      if (view !== "chat") setView("chat");
+      return;
+    }
+    setView(next);
+    setAgentFormOpen(form);
+  }
+
   /** Sign out of agent tools only (Tickets / Analytics). */
   function agentSignOut() {
     session.clear();
@@ -402,7 +426,7 @@ export default function App() {
       <Sidebar
         open={sidebarOpen} onToggle={toggleSidebar} chats={chats} activeId={active?.id}
         view={view} onNewChat={newChat} onSelectChat={selectChat}
-        onOpenView={(v) => { setView(v); setAgentFormOpen(false); closeOnPhone(); }}
+        onOpenView={(v) => openAgentView(v)}
         projects={projects} chatMenuItems={chatMenuItems} projectMenuItems={projectMenuItems}
         onNewProject={newProject} showAgentTools={showAgentTools}
       />
@@ -463,7 +487,7 @@ export default function App() {
             <ProfileMenu user={user} agent={agent} name={settings.name} showAgentTools={showAgentTools}
               onSettings={() => setSettingsOpen(true)} onSignOut={resetAfterSignOut}
               onAgentSignOut={agentSignOut}
-              onSignIn={() => { setView("tickets"); setAgentFormOpen(true); closeOnPhone(); }} />
+              onSignIn={() => openAgentView("tickets", { form: true })} />
           </div>
         </header>
 
@@ -502,6 +526,14 @@ export default function App() {
       )}
       {prompt && (
         <PromptDialog {...prompt} onClose={() => { prompt.onCancel?.(); setPrompt(null); }} />
+      )}
+      {suspendedOpen && (
+        <Dialog title="Account suspended" onClose={() => setSuspendedOpen(false)} className="small">
+          <p className="suspended-text">Your account is suspended. Contact admin to grant you access.</p>
+          <div className="dialog-actions">
+            <button type="button" className="primary" onClick={() => setSuspendedOpen(false)}>OK</button>
+          </div>
+        </Dialog>
       )}
 
       <HelpDeskButton helpdesk={helpdesk} userName={displayName} />

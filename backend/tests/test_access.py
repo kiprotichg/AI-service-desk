@@ -120,3 +120,47 @@ def test_staff_can_open_any_chat(client):
     assert client.get(url, headers=boss).status_code == 200
     other = register(client, "other@example.com")   # no access: still can't open it
     assert client.get(url, headers=other).status_code == 401
+
+
+# ------------------------------------------------------------------ suspend
+def test_suspend_blocks_with_a_clear_message_and_restore_brings_it_back(client):
+    boss = register(client, BOSS)
+    jane = register(client, "jane@example.com")
+    client.post("/api/access", json={"email": "jane@example.com"}, headers=boss)
+
+    res = client.patch("/api/access/jane@example.com", json={"suspended": True}, headers=boss)
+    assert res.status_code == 200
+    assert res.get_json()["suspended"] is True and res.get_json()["status"] == "suspended"
+    profile = me(client, jane)
+    assert profile["agent_suspended"] and not profile["agent_access"]
+    for path in ("/api/tickets", "/api/analytics"):
+        blocked = client.get(path, headers=jane)
+        assert blocked.status_code == 403 and blocked.get_json()["suspended"] is True
+        assert blocked.get_json()["error"] == ("Your account is suspended. "
+                                               "Contact an admin to grant you access.")
+    # Still on the list while suspended.
+    assert [g["email"] for g in client.get("/api/access", headers=boss).get_json()] == ["jane@example.com"]
+
+    restored = client.patch("/api/access/jane@example.com", json={"suspended": False}, headers=boss)
+    assert restored.get_json()["status"] == "ready"
+    assert client.get("/api/tickets", headers=jane).status_code == 200
+    assert not me(client, jane)["agent_suspended"]
+
+
+def test_only_super_admins_suspend_and_input_is_checked(client):
+    boss = register(client, BOSS)
+    jane = register(client, "jane@example.com")
+    client.post("/api/access", json={"email": "jane@example.com"}, headers=boss)
+    assert client.patch("/api/access/jane@example.com", json={"suspended": True},
+                        headers=jane).status_code == 403
+    assert client.patch("/api/access/jane@example.com", json={"suspended": "yes"},
+                        headers=boss).status_code == 400
+    assert client.patch("/api/access/ghost@example.com", json={"suspended": True},
+                        headers=boss).status_code == 404
+
+
+def test_people_without_a_grant_are_not_called_suspended(client):
+    jane = register(client, "jane@example.com")
+    assert me(client, jane)["agent_suspended"] is False
+    res = client.get("/api/tickets", headers=jane)
+    assert res.status_code == 403 and "suspended" not in res.get_json()

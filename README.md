@@ -379,7 +379,9 @@ After signing in:
   - **People a super admin gave access to** in **Settings → Agent access**. Access is
     kept by email, so it can be given before the person registers. It opens Tickets
     and Analytics only, not private ERP data. Removing someone takes effect straight
-    away.
+    away. **Suspend** blocks someone but keeps them on the list (**Restore** undoes
+    it); a suspended person who clicks Tickets or Analytics gets a pop-up saying their
+    account is suspended. Admins in `ADMIN_EMAILS` can't be suspended.
   - **Anyone signed in with the shared agent login** (`AGENT_USERNAME` /
     `AGENT_PASSWORD`).
 - **Everyone else** gets the agent sign-in form when they click Tickets or Analytics.

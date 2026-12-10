@@ -49,9 +49,12 @@ class AccessGrant(db.Model):
     email = db.Column(db.String(254), unique=True, nullable=False)   # stored lower-case
     granted_by = db.Column(db.String(254))
     created_at = db.Column(db.DateTime(timezone=True), default=utcnow)
+    # A super admin can suspend access without removing the person from the list.
+    suspended = db.Column(db.Boolean, default=False)   # NULL on older rows = not suspended
 
     def to_dict(self):
         return {"email": self.email, "granted_by": self.granted_by,
+                "suspended": bool(self.suspended),
                 "created_at": self.created_at.isoformat() if self.created_at else None}
 
 
@@ -103,23 +106,35 @@ class User(db.Model):
         return self._confirmed(cfg) and (self._listed_in(cfg, "ADMIN_EMAILS")
                                          or self._listed_in(cfg, "SUPER_ADMIN_EMAILS"))
 
+    def _grant(self):
+        return AccessGrant.query.filter_by(email=(self.email or "").strip().lower()).first()
+
     @property
     def has_agent_access(self):
-        """Sees the Agent tools: an admin, or someone a super admin granted access to.
-        A grant opens Tickets and Analytics only, not private ERP data."""
+        """Opens the Agent tools: an admin, or someone a super admin granted access to and
+        hasn't suspended. A grant opens Tickets and Analytics only, not private ERP data."""
         if self.is_admin:
             return True
         try:
             cfg = current_app.config
         except RuntimeError:
             return False
-        email = (self.email or "").strip().lower()
-        return self._confirmed(cfg) and AccessGrant.query.filter_by(email=email).first() is not None
+        grant = self._grant()
+        return self._confirmed(cfg) and grant is not None and not grant.suspended
+
+    @property
+    def agent_suspended(self):
+        """A super admin suspended this person's Agent tools access (admins never are)."""
+        if self.is_admin:
+            return False
+        grant = self._grant()
+        return bool(grant and grant.suspended)
 
     def to_dict(self):
         return {"id": self.id, "name": self.name, "email": self.email,
                 "email_verified": bool(self.email_verified), "is_admin": self.is_admin,
-                "is_super_admin": self.is_super_admin, "agent_access": self.has_agent_access}
+                "is_super_admin": self.is_super_admin, "agent_access": self.has_agent_access,
+                "agent_suspended": self.agent_suspended}
 
 
 class PasswordReset(db.Model):
