@@ -25,6 +25,13 @@ import AuthPage from "./components/AuthPage.jsx";
 import Menu from "./components/Menu.jsx";
 import ShareDialog from "./components/ShareDialog.jsx";
 import Dialog, { PromptDialog } from "./components/Dialog.jsx";
+import SearchDialog from "./components/SearchDialog.jsx";
+import LibraryPanel from "./components/LibraryPanel.jsx";
+import PluginsPanel from "./components/PluginsPanel.jsx";
+import ScheduledPanel from "./components/ScheduledPanel.jsx";
+import MapsPanel from "./components/MapsPanel.jsx";
+import CustomizeSidebarDialog from "./components/CustomizeSidebarDialog.jsx";
+import { PluginsContext } from "./lib/plugins.js";
 
 const isNarrow = () => window.matchMedia("(max-width: 767px)").matches;
 const byName = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
@@ -48,7 +55,9 @@ export default function App() {
   const [active, setActive] = useState(null);           // {id, token, title, mode} or null
   const [chatKey, setChatKey] = useState(0);            // remounts ChatView for another chat
   const [chatMode, setChatMode] = useState(() => settingsStore.load().defaultMode);
-  const [view, setView] = useState("chat");             // chat | tickets | analytics
+  const [view, setView] = useState("chat");   // chat | library | plugins | tickets | analytics
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // "Agent sign in" from the profile menu: show the shared agent sign-in form even to
   // someone whose account already opens the Agent tools.
@@ -174,6 +183,31 @@ export default function App() {
     });
   }
   const closeOnPhone = () => { if (isNarrow()) setSidebarOpen(false); };
+
+  // Ctrl+K (Cmd+K on a Mac) opens chat search from anywhere.
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  /** Library or Plugins (signed-in pages). */
+  function openPage(next) {
+    closeOnPhone();
+    setAgentFormOpen(false);
+    setView(next);
+  }
+
+  /** The account changed on the server (plugin switches): keep it in step here. */
+  function accountChanged(fresh) {
+    setUser(fresh);
+    userSession.update({ ...userSession.get(), user: fresh });
+  }
 
   function newChat() {
     discardTemporary();
@@ -396,7 +430,12 @@ export default function App() {
     if (view !== "chat") setView("chat");
   }
 
-  const title = view === "tickets" ? "Tickets" : "Analytics";
+  const title = { tickets: "Tickets", analytics: "Analytics", library: "Library",
+                  plugins: "Plugins", scheduled: "Scheduled", maps: "Maps" }[view];
+  const agentView = view === "tickets" || view === "analytics";
+  // Library, Plugins and Scheduled need an account; signing out sends you back to the chat.
+  const accountPage = ["library", "plugins", "scheduled"].includes(view);
+  const page = accountPage && !user ? "chat" : view;
   // Agent tools (Tickets, Analytics) are always listed in the sidebar. Opening them
   // still needs access (see `staff`); others get the agent sign-in form.
   const showAgentTools = true;
@@ -422,6 +461,7 @@ export default function App() {
   }
 
   return (
+    <PluginsContext.Provider value={user?.plugins || {}}>
     <div className={`layout ${sidebarOpen ? "sidebar-is-open" : ""}`}>
       <Sidebar
         open={sidebarOpen} onToggle={toggleSidebar} chats={chats} activeId={active?.id}
@@ -429,6 +469,8 @@ export default function App() {
         onOpenView={(v) => openAgentView(v)}
         projects={projects} chatMenuItems={chatMenuItems} projectMenuItems={projectMenuItems}
         onNewProject={newProject} showAgentTools={showAgentTools}
+        onSearch={() => setSearchOpen(true)} onOpenPage={openPage} signedIn={Boolean(user)}
+        pinnedPages={settings.sidebar} onCustomize={() => setCustomizeOpen(true)}
       />
       {sidebarOpen && <div className="backdrop" onClick={toggleSidebar} aria-hidden="true" />}
 
@@ -444,14 +486,14 @@ export default function App() {
                 <Logo className="logo-header" />
               </>
             )}
-            {view === "chat" ? (
+            {page === "chat" ? (
               <div className="mode-block">
                 <h1 className="mode-heading">AI in Ideal</h1>
                 <ModeSwitch value={chatMode} onChange={setChatMode} />
               </div>
             ) : <h1 className="main-title">{title}</h1>}
           </div>
-          {view === "chat" && active && (
+          {page === "chat" && active && (
             <div className="header-center menu-anchor">
               <button ref={titleBtnRef} className={`title-btn ${titleMenu ? "open" : ""}`}
                 onClick={() => setTitleMenu((o) => !o)} aria-haspopup="menu" aria-expanded={titleMenu}
@@ -468,12 +510,12 @@ export default function App() {
             </div>
           )}
           <div className="header-right">
-            {view === "chat" && active && !active.temporary && (
+            {page === "chat" && active && !active.temporary && (
               <button className="share-btn" onClick={() => setShareFor(active)} title="Share chat">
                 <ShareIcon width={17} height={17} /> <span>Share</span>
               </button>
             )}
-            {view === "chat" && (
+            {page === "chat" && (
               <button className={`icon-btn temp-btn ${temporary || active?.temporary ? "on" : ""}`}
                 onClick={toggleTemporary} aria-pressed={Boolean(temporary || active?.temporary)}
                 title={active?.temporary ? "Leave temporary chat"
@@ -491,7 +533,7 @@ export default function App() {
           </div>
         </header>
 
-        {view === "chat" && (
+        {page === "chat" && (
           <ChatView key={chatKey} chat={active} aiMode={aiMode} chatMode={chatMode}
             customerName={user?.name || settings.name} greetName={displayName}
             onModeLoaded={setChatMode}
@@ -505,14 +547,35 @@ export default function App() {
             autoRead={settings.autoRead}
             onOpenHelpdesk={openHelpdesk} />
         )}
-        {view !== "chat" && (
+        {page !== "chat" && (
           <div className="panel-wrap">
-            {showAgentForm && <LoginForm onLogin={handleLogin} />}
-            {!showAgentForm && view === "tickets" && <TicketsPanel />}
-            {!showAgentForm && view === "analytics" && <AnalyticsPanel />}
+            {page === "library" && <LibraryPanel chats={chats} onOpenChat={selectChat} />}
+            {page === "plugins" && <PluginsPanel onUserChange={accountChanged} />}
+            {page === "scheduled" && (
+              <ScheduledPanel onChatChanged={(conv) => upsertChat(conv, conv.token)}
+                onOpenChat={(conv) => { upsertChat(conv, conv.token); selectChat(toEntry(conv, conv.token)); }} />
+            )}
+            {page === "maps" && <MapsPanel />}
+            {agentView && showAgentForm && (
+              <LoginForm onLogin={handleLogin}
+                onClose={() => { setAgentFormOpen(false); setView("chat"); }} />
+            )}
+            {agentView && !showAgentForm && view === "tickets" && <TicketsPanel />}
+            {agentView && !showAgentForm && view === "analytics" && <AnalyticsPanel />}
           </div>
         )}
       </div>
+
+      {customizeOpen && (
+        <CustomizeSidebarDialog pinned={settings.sidebar} signedIn={Boolean(user)}
+          onChange={(sidebar) => setSettings((s) => ({ ...s, sidebar }))}
+          onClose={() => setCustomizeOpen(false)} />
+      )}
+
+      {searchOpen && (
+        <SearchDialog chats={chats} signedIn={Boolean(user)} onOpen={selectChat}
+          onNewChat={newChat} onClose={() => setSearchOpen(false)} />
+      )}
 
       {settingsOpen && (
         <SettingsDialog settings={settings} onChange={setSettings} account={user}
@@ -536,8 +599,9 @@ export default function App() {
         </Dialog>
       )}
 
-      <HelpDeskButton helpdesk={helpdesk} userName={displayName} />
+      {user?.plugins?.helpdesk !== false && <HelpDeskButton helpdesk={helpdesk} userName={displayName} />}
       {toastEl}
     </div>
+    </PluginsContext.Provider>
   );
 }

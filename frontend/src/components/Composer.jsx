@@ -6,6 +6,7 @@ import {
   GlobeIcon, MicIcon, PaperclipIcon, PlusIcon, SkillsIcon, WaveIcon,
 } from "./Icons.jsx";
 import Menu, { placementFor } from "./Menu.jsx";
+import { usePlugin } from "../lib/plugins.js";
 import { MODE_INFO } from "./ModeSwitch.jsx";
 
 const canScreenshot = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getDisplayMedia);
@@ -49,6 +50,8 @@ export default function Composer({ text, setText, files, onAddFiles, onRemoveFil
   disabled, busy, autoFocus, placeholder = "Ask anything", onError,
   webSearch, onToggleWebSearch, chatMode, onChangeMode, projects, projectId, onPickProject,
   onNewProject, onOpenHelpdesk, onVoice, micLang, onMicLang, temporary }) {
+  const webSearchOn = usePlugin("web_search");
+  const helpdeskOn = usePlugin("helpdesk");
   const inputRef = useRef(null);
   const fileRef = useRef(null);
   const plusRef = useRef(null);
@@ -160,12 +163,12 @@ export default function Composer({ text, setText, files, onAddFiles, onRemoveFil
         icon: <info.Icon width={16} height={16} />, checked: chatMode === key,
         onSelect: () => onChangeMode(key),
       })) },
-    { label: "Add connector", icon: <ConnectorIcon width={18} height={18} />,
+    helpdeskOn ? { label: "Add connector", icon: <ConnectorIcon width={18} height={18} />,
       submenu: [{ label: "WhatsApp ICT help desk", hint: "Message the help desk team",
-                  onSelect: onOpenHelpdesk }] },
-    { divider: true },
-    { label: "Web search", icon: <GlobeIcon width={18} height={18} />, checked: webSearch,
-      keepOpen: true, onSelect: onToggleWebSearch },
+                  onSelect: onOpenHelpdesk }] } : null,
+    webSearchOn ? { divider: true } : null,
+    webSearchOn ? { label: "Web search", icon: <GlobeIcon width={18} height={18} />, checked: webSearch,
+      keepOpen: true, onSelect: onToggleWebSearch } : null,
   ];
 
   const langItems = MIC_LANGS.map((l) => ({
@@ -219,7 +222,7 @@ export default function Composer({ text, setText, files, onAddFiles, onRemoveFil
                 className={`menu-left wide ${placement}`} onClose={() => setMenu(null)} />
             )}
           </div>
-          {webSearch && (
+          {webSearch && webSearchOn && (
             <button type="button" className="tool-chip" onClick={onToggleWebSearch}
               title="Web search is on: click to turn it off" aria-label="Turn off web search">
               <GlobeIcon width={15} height={15} /> Web search

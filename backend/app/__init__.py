@@ -33,8 +33,10 @@ def create_app(config_class=Config):
     CORS(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}},
          allow_headers=["Content-Type", "Authorization", "X-Conversation-Token", "X-User-Token"])
 
-    from .routes import access, analytics, auth, chat, faqs, files, projects, tickets, users
-    for module in (auth, users, access, chat, projects, files, tickets, faqs, analytics):
+    from .routes import (access, analytics, auth, chat, faqs, files, library, projects,
+                         scheduled, tickets, users)
+    for module in (auth, users, access, library, scheduled, chat, projects, files, tickets,
+                   faqs, analytics):
         app.register_blueprint(module.bp)
 
     @app.errorhandler(404)
@@ -136,6 +138,9 @@ def create_app(config_class=Config):
         seed_faqs()
         seed_agent(app.config["AGENT_USERNAME"], app.config["AGENT_PASSWORD"],
                    app.config.get("AGENT_EMAIL", ""))
+
+    from .services import scheduler
+    scheduler.start(app)
 
     from .services import erp
     if erp.erp_enabled(app) and not app.config.get("TESTING"):

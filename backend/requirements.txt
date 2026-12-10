@@ -9,3 +9,9 @@ gunicorn
 psycopg[binary]
 pyodbc
 pymssql>=2.3
+# Documents: answers and uploads as PDF, Word, Excel
+fpdf2>=2.8
+python-docx>=1.1
+openpyxl>=3.1
+pypdf>=5.0
+tzdata>=2024.1  # time zones for scheduled tasks (Windows has none built in)

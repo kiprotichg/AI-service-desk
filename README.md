@@ -339,6 +339,40 @@ it.
   that are replaced by a short note.
 - **Deleting a chat** removes its files from disk. Its ticket stays for the agents.
 
+## Documents, search, Library and Plugins
+
+- **Documents**: the download icon under an answer saves it as PDF, Word, Markdown or text
+  (Excel when it has a table). Asking for a file ("make a PDF of…", "export this to Excel")
+  attaches one to the answer. Uploaded files get a **Convert** menu (photo → PDF/Word,
+  CSV → Excel, Word → PDF, …). Word and Excel files can be uploaded, and the AI reads their text.
+  Uses fpdf2, python-docx, openpyxl and pypdf (in `requirements.txt`).
+- **Search chats** (sidebar, or Ctrl+K): searches titles and everything said in your chats
+  (`GET /api/users/me/search?q=`). Without an account it searches chat titles in this browser.
+- **Library** (signed-in users): every file in your chats, uploads and files the assistant
+  made, with All / Images / Documents / Made by AI tabs, download and convert
+  (`GET /api/users/me/files`).
+- **Plugins** (signed-in users): switch Web search, ERP data, Documents and the WhatsApp help
+  desk on or off for your account (`GET /api/plugins`, `PATCH /api/plugins/<id>`). The server
+  honours the switches, not just the page. Gmail, Google Drive and Google Calendar are listed as
+  "not available yet": Google sign-in needs the site on https:// with a domain name.
+
+## More menu: Scheduled, Maps, Customize sidebar
+
+The sidebar's **More** button holds the pages you haven't pinned, plus **Customize sidebar**
+(choose which of Search chats, Library, Plugins, Scheduled and Maps sit in the sidebar; saved
+in the browser).
+
+- **Scheduled** (signed-in users): a question the assistant answers by itself once, daily,
+  on weekdays, weekly or monthly, at a time in your time zone. Each answer goes into the task's
+  own chat (and by email if you tick it and SMTP is set up). **Run now** tries it straight away.
+  A background thread in the server checks for due tasks every `SCHEDULER_INTERVAL` seconds
+  (default 60). Each task is claimed in the database before it runs, so several server
+  processes never run it twice. `SCHEDULER_ENABLED=false` turns the runner off;
+  `MAX_SCHEDULED_TASKS` (default 10) limits tasks per person. API: `/api/scheduled`.
+- **Maps**: search places and addresses on OpenStreetMap, **Near me** (uses the browser's
+  location), distances, and **Directions** (opens Google Maps). Searches go from the browser to
+  OpenStreetMap's free search service; no key needed.
+
 ## Recent chats
 
 Customers have no accounts, so the Recent list is kept in **this browser**

@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { api } from "../api/client.js";
+import { CloseIcon } from "./Icons.jsx";
 
 /**
  * Shared agent sign-in, for people whose own account has no Agent tools access.
  * Only a super admin can reset this password (Settings > Agent login password).
  */
-export default function LoginForm({ onLogin }) {
+export default function LoginForm({ onLogin, onClose }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,7 +28,15 @@ export default function LoginForm({ onLogin }) {
 
   return (
     <form className="card start" onSubmit={submitLogin}>
-      <h2>Agent sign in</h2>
+      <div className="card-head">
+        <h2>Agent sign in</h2>
+        {onClose && (
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close agent sign in"
+            title="Close">
+            <CloseIcon />
+          </button>
+        )}
+      </div>
       <p className="muted">Tickets and analytics are for support agents. Sign in with the agent
         login, or ask a super admin to give your account access.</p>
       <label htmlFor="username">Username</label>

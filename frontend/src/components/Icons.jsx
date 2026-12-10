@@ -199,3 +199,58 @@ export const LinkIcon = (p) => (
     <path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" /><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" />
   </svg>
 );
+export const DownloadIcon = (p) => (
+  <svg {...base} {...p}><path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M5 20h14" /></svg>
+);
+export const SearchIcon = (p) => (
+  <svg {...base} {...p}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+);
+export const LibraryIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M4 4h4v16H4z" /><path d="M10 4h4v16h-4z" /><path d="m16 5 3.8-1 2.2 15.5-3.8 1z" />
+  </svg>
+);
+export const PluginIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M9 3v4M15 3v4" /><path d="M6 7h12v4a6 6 0 0 1-12 0Z" /><path d="M12 17v4" />
+  </svg>
+);
+export const ImageIcon = (p) => (
+  <svg {...base} {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" />
+    <path d="m21 16-5-5-9 9" />
+  </svg>
+);
+export const MoreIcon = (p) => (
+  <svg {...base} {...p}>
+    <circle cx="7" cy="7" r="3" /><circle cx="17" cy="7" r="3" /><circle cx="7" cy="17" r="3" />
+    <circle cx="17" cy="17" r="3" />
+  </svg>
+);
+export const ScheduledIcon = (p) => (
+  <svg {...base} {...p}>
+    <rect x="3" y="4" width="18" height="17" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" />
+    <path d="m9 15.5 2 2 4-4" />
+  </svg>
+);
+export const MapIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Z" /><circle cx="12" cy="11" r="2.2" />
+  </svg>
+);
+export const SlidersIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" />
+  </svg>
+);
+export const PlayIcon = (p) => (
+  <svg {...base} {...p}><path d="M7 4.5v15l12-7.5Z" /></svg>
+);
+export const NavigateIcon = (p) => (
+  <svg {...base} {...p}><path d="m3 11 18-8-8 18-2-8Z" /></svg>
+);
+export const LocateIcon = (p) => (
+  <svg {...base} {...p}>
+    <circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+  </svg>
+);

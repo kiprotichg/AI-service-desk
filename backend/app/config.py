@@ -92,6 +92,12 @@ class Config:
     HELPDESK_NAME = os.getenv("HELPDESK_NAME", "ICT Help Desk")
     HELPDESK_HOURS = os.getenv("HELPDESK_HOURS", "")   # optional, e.g. "Mon-Fri, 8am-5pm"
 
+    # Scheduled tasks: a background thread checks for due tasks every SCHEDULER_INTERVAL
+    # seconds. Turn it off with SCHEDULER_ENABLED=false (e.g. on extra server copies).
+    SCHEDULER_ENABLED = os.getenv("SCHEDULER_ENABLED", "true").lower() not in ("0", "false", "no")
+    SCHEDULER_INTERVAL = int(os.getenv("SCHEDULER_INTERVAL", "60"))
+    MAX_SCHEDULED_TASKS = int(os.getenv("MAX_SCHEDULED_TASKS", "10"))
+
     # ---- user accounts ----
     # Chats need a signed-in user account (register / sign in on the start page).
     REQUIRE_USER_LOGIN = os.getenv("REQUIRE_USER_LOGIN", "true").lower() != "false"
@@ -113,6 +119,7 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
+    SCHEDULER_ENABLED = False
     SECRET_KEY = "test-secret"
     SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
     AI_PROVIDER = "claude"

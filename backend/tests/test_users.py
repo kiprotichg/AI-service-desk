@@ -62,7 +62,9 @@ def test_register_signs_you_in(client):
                             "email": "jane@example.com",        # email stored lower-case
                             "email_verified": False,           # (verification is off here)
                             "is_admin": False, "is_super_admin": False,
-                            "agent_access": False, "agent_suspended": False}
+                            "agent_access": False, "agent_suspended": False,
+                            "plugins": {"web_search": False, "erp": False, "documents": True,
+                                        "helpdesk": False}}
     me = client.get("/api/users/me", headers=auth(body["token"]))
     assert me.get_json()["email"] == "jane@example.com"
 

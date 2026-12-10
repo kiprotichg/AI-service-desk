@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  ChartIcon, ChevronDownIcon, ChevronRightIcon, DotsIcon, FolderIcon, NewChatIcon, PinIcon,
-  PlusIcon, SidebarIcon, TicketIcon,
+  ChartIcon, ChevronDownIcon, ChevronRightIcon, DotsIcon, FolderIcon, MoreIcon, NewChatIcon,
+  PinIcon, PlusIcon, SidebarIcon, SlidersIcon, TicketIcon,
 } from "./Icons.jsx";
+import { pagesFor } from "../lib/sidebarPages.js";
 import Logo from "./Logo.jsx";
 import Menu from "./Menu.jsx";
 
@@ -37,6 +38,36 @@ function RowMenu({ label, items }) {
   );
 }
 
+/** "More": the pages kept out of the sidebar, and Customize sidebar. Opens to the right. */
+function MoreButton({ items }) {
+  const btnRef = useRef(null);
+  const [style, setStyle] = useState(null);
+
+  function toggle() {
+    if (style) { setStyle(null); return; }
+    const r = btnRef.current.getBoundingClientRect();
+    const narrow = window.innerWidth < 600;
+    const left = narrow ? Math.max(8, r.left) : Math.min(r.right + 6, window.innerWidth - 248);
+    const up = window.innerHeight - r.top < 220;
+    setStyle(up ? { position: "fixed", left, bottom: window.innerHeight - r.bottom, top: "auto", right: "auto" }
+      : { position: "fixed", left, top: narrow ? r.bottom + 4 : r.top, right: "auto" });
+  }
+
+  return (
+    <>
+      <button ref={btnRef} className={`nav-item ${style ? "open" : ""}`} onClick={toggle}
+        aria-haspopup="menu" aria-expanded={Boolean(style)}>
+        <MoreIcon width={18} height={18} /> More
+      </button>
+      {style && createPortal(
+        <div className="floating-menu" style={style}>
+          <Menu items={items} label="More" anchorRef={btnRef} onClose={() => setStyle(null)} />
+        </div>,
+        document.body)}
+    </>
+  );
+}
+
 function ChatRow({ chat, active, onSelect, menuItems }) {
   const title = chat.title || "New chat";
   return (
@@ -50,7 +81,16 @@ function ChatRow({ chat, active, onSelect, menuItems }) {
 export default function Sidebar({
   open, onToggle, chats, projects, activeId, view, onNewChat, onSelectChat, onOpenView,
   chatMenuItems, projectMenuItems, onNewProject, showAgentTools = false,
+  onSearch, onOpenPage, signedIn = false, pinnedPages = {}, onCustomize,
 }) {
+  const pages = pagesFor(signedIn);
+  const openPage = (key) => (key === "search" ? onSearch() : onOpenPage(key));
+  const moreItems = [
+    ...pages.filter((p) => !pinnedPages[p.key]).map((p) => ({
+      label: p.label, icon: <p.Icon width={18} height={18} />, onSelect: () => openPage(p.key) })),
+    { divider: true },
+    { label: "Customize sidebar", icon: <SlidersIcon width={18} height={18} />, onSelect: onCustomize },
+  ].filter((item, i, list) => !(item.divider && i === 0));
   const [collapsed, setCollapsed] = useState({});   // project id -> true when folded
   const isActive = (c) => view === "chat" && c.id === activeId;
   const pinned = chats.filter((c) => c.pinned);
@@ -75,6 +115,17 @@ export default function Sidebar({
       <button className="new-chat" onClick={onNewChat}>
         <NewChatIcon width={18} height={18} /> New chat
       </button>
+      <div className="sidebar-pages">
+        {pages.filter((p) => pinnedPages[p.key]).map((p) => (
+          <button key={p.key} className={`nav-item ${view === p.key ? "active" : ""}`}
+            aria-current={view === p.key ? "page" : undefined} onClick={() => openPage(p.key)}
+            title={p.hint ? `${p.label} (${p.hint.replace(" ", "+")})` : undefined}>
+            <p.Icon width={18} height={18} /> {p.label}
+            {p.hint && <kbd className="nav-kbd">{p.hint}</kbd>}
+          </button>
+        ))}
+        <MoreButton items={moreItems} />
+      </div>
 
       <nav className="chat-list">
         {pinned.length > 0 && (

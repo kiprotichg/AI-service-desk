@@ -317,7 +317,7 @@ export default function ChatView({ chat, aiMode, chatMode, customerName, greetNa
             <div className="thread-inner">
               {loading && <p className="muted center">Loading chat…</p>}
               {messages.map((m, i) => (
-                <Message key={m.id} message={m} token={conv?.token}
+                <Message key={m.id} message={m} token={conv?.token} convId={conv?.id}
                   busy={sending || closed} isLast={i === messages.length - 1}
                   hasLater={i < messages.length - 1}
                   onRegenerate={regenerate} onEdit={editMessage}

@@ -1,15 +1,16 @@
+import io
 import json
 import logging
 import secrets
 from datetime import timedelta
 
-from flask import Blueprint, current_app, jsonify, request, stream_with_context
+from flask import Blueprint, current_app, jsonify, request, send_file, stream_with_context
 
 from ..auth import (agent_required, current_user, has_conversation_access, has_staff_access,
                     issue_conversation_token, unauthorized)
 from ..extensions import db
 from ..models import Conversation, Message, Project, Ticket, User, utcnow
-from ..services import ai_service, attachments, erp_tools
+from ..services import ai_service, attachments, documents, erp_tools, plugins
 
 bp = Blueprint("chat", __name__, url_prefix="/api/conversations")
 
@@ -103,13 +104,32 @@ def _ai_input(user_msg, prior):
     return history, current_parts
 
 
+def _owner(conv):
+    return db.session.get(User, conv.user_id) if conv.user_id else None
+
+
+def _plugin_on(conv, plugin_id):
+    """Whether the chat owner has this plugin switched on (chats without an account: yes)."""
+    return plugins.is_on(_owner(conv), plugin_id)
+
+
 def _erp_allowed(conv):
-    """Live ERP lookups only for the chat owner's account, if its email is allowed:
-    "full" for admins (payroll and HR too), "standard" for other approved users, else False."""
-    owner = db.session.get(User, conv.user_id) if conv.user_id else None
-    if not erp_tools.user_may_use(owner):
+    """Live ERP lookups only for the chat owner's account, if its email is allowed and the
+    ERP plugin is on: "full" for admins (payroll and HR too), "standard" for other approved
+    users, else False."""
+    owner = _owner(conv)
+    if not erp_tools.user_may_use(owner) or not plugins.is_on(owner, "erp"):
         return False
     return "full" if owner.is_admin else "standard"
+
+
+def _question(user_msg, conv):
+    """(text for the AI, file format asked for or None). "Make this a PDF" adds a note
+    telling the AI the app will turn its answer into that file (Documents plugin on)."""
+    fmt = documents.requested_format(user_msg.content) if _plugin_on(conv, "documents") else None
+    if not fmt:
+        return user_msg.content, None
+    return f"{user_msg.content}\n\n[{documents.instructions_for(fmt)}]", fmt
 
 
 def _answer(conv, user_msg, prior, mode, web_search=False):
@@ -119,18 +139,33 @@ def _answer(conv, user_msg, prior, mode, web_search=False):
     Returns (ai_reply, assistant_message, ticket_or_None).
     """
     history, current_parts = _ai_input(user_msg, prior)
-    ai = ai_service.generate_reply(history, user_msg.content, current_parts, mode=mode,
+    question, doc_format = _question(user_msg, conv)
+    web_search = web_search and _plugin_on(conv, "web_search")
+    ai = ai_service.generate_reply(history, question, current_parts, mode=mode,
                                    web_search=web_search, erp_lookups=_erp_allowed(conv))
-    bot_msg, ticket = _store_answer(conv, user_msg, ai, mode)
+    bot_msg, ticket = _store_answer(conv, user_msg, ai, mode, doc_format)
     return ai, bot_msg, ticket
 
 
-def _store_answer(conv, user_msg, ai, mode):
+def _attach_document(bot_msg, ai, fmt, question):
+    """Turn the answer into the file the user asked for and attach it to the reply."""
+    try:
+        doc = documents.export_text(ai.reply, fmt, question=question)
+        bot_msg.attachments.append(attachments.save_generated(doc))
+    except Exception:   # never lose the answer because the file couldn't be made
+        log.exception("couldn't make a %s of the answer", fmt)
+        ai.notice = (f"I couldn't create the {documents.FORMATS[fmt][2]} file this time. "
+                     "Use the download button under the answer instead.")
+
+
+def _store_answer(conv, user_msg, ai, mode, doc_format=None):
     """Save the assistant's reply; open or update the chat's ticket. Returns (message, ticket)."""
     user_msg.intent, user_msg.sentiment = ai.intent, ai.sentiment
     bot_msg = Message(conversation=conv, role="assistant", content=ai.reply,
                       suggestions=ai.suggestions, sources=ai.sources)
     db.session.add(bot_msg)
+    if doc_format:
+        _attach_document(bot_msg, ai, doc_format, user_msg.content)
     conv.mode = mode
     conv.updated_at = utcnow()
 
@@ -166,6 +201,8 @@ def _stream_answer(conv, user_msg, prior, mode, web_search):
     """
     history, parts = _ai_input(user_msg, prior)
     question = user_msg.to_dict()
+    ai_question, doc_format = _question(user_msg, conv)
+    web_search = web_search and _plugin_on(conv, "web_search")
     conv_id, msg_id = conv.id, user_msg.id
     erp_lookups = _erp_allowed(conv)
 
@@ -173,7 +210,7 @@ def _stream_answer(conv, user_msg, prior, mode, web_search):
         yield _ndjson({"type": "start", "user_message": question})
         try:
             ai = None
-            for kind, value in ai_service.stream_reply(history, question["content"], parts,
+            for kind, value in ai_service.stream_reply(history, ai_question, parts,
                                                        mode=mode, web_search=web_search,
                                                        erp_lookups=erp_lookups):
                 if kind == "delta":
@@ -184,7 +221,7 @@ def _stream_answer(conv, user_msg, prior, mode, web_search):
                     ai = value
             chat = db.session.get(Conversation, conv_id)
             asked = db.session.get(Message, msg_id)
-            bot_msg, ticket = _store_answer(chat, asked, ai, mode)
+            bot_msg, ticket = _store_answer(chat, asked, ai, mode, doc_format)
             db.session.commit()
             yield _ndjson({"type": "done", **_reply_body(chat, ai, bot_msg, ticket,
                                                          user_message=asked.to_dict())})
@@ -315,6 +352,33 @@ def edit_message(conv_id, message_id):
     attachments.delete_files(removed_files)  # only after the rows are gone
     return jsonify(_reply_body(conv, ai, bot_msg, ticket, user_message=target.to_dict(),
                                removed_ids=[m.id for m in later])), 200
+
+
+@bp.get("/<int:conv_id>/messages/<int:message_id>/export")
+def export_message(conv_id, message_id):
+    """Download an answer as a document: ?format=pdf, docx, xlsx, md or txt."""
+    if not (has_conversation_access(conv_id) or has_staff_access()):
+        return unauthorized()
+    msg = db.session.get(Message, message_id)
+    if msg is None or msg.conversation_id != conv_id:
+        return _error("Message not found", 404)
+    asked = (Message.query.filter(Message.conversation_id == conv_id, Message.id < msg.id,
+                                  Message.role == "user")
+             .order_by(Message.id.desc()).first())
+    try:
+        doc = documents.export_text(msg.content, request.args.get("format", "pdf"),
+                                    question=asked.content if asked else None)
+    except documents.DocumentError as exc:
+        return _error(str(exc))
+    return _send_document(doc)
+
+
+def _send_document(doc):
+    resp = send_file(io.BytesIO(doc.data), mimetype=doc.mime_type, as_attachment=True,
+                     download_name=doc.filename, max_age=0)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
 
 
 def _apply_service_details(ticket, ai, bot_msg):

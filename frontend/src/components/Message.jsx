@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { api } from "../api/client.js";
+import { FORMAT_LABELS, hasTable } from "../lib/formats.js";
 import Attachment from "./Attachment.jsx";
-import { CheckIcon, CopyIcon, EditIcon, RegenerateIcon, SparkIcon, StopIcon, VolumeIcon } from "./Icons.jsx";
+import Menu from "./Menu.jsx";
+import { usePlugin } from "../lib/plugins.js";
+import { CheckIcon, CopyIcon, DownloadIcon, EditIcon, FileIcon, RegenerateIcon, SparkIcon, StopIcon,
+  VolumeIcon } from "./Icons.jsx";
 import { readAloud, ttsSupported, useSpeakingId } from "../lib/speech.js";
 
 /** Speaker button: read this answer aloud through the computer's speakers; click again to stop. */
@@ -50,6 +55,45 @@ function CopyButton({ text, label }) {
       disabled={!text}>
       {copied ? <CheckIcon width={16} height={16} /> : <CopyIcon width={16} height={16} />}
     </button>
+  );
+}
+
+/** "Download as": this answer as a PDF, Word, Excel (when it has a table), Markdown or text file. */
+function DownloadButton({ convId, messageId, token, content }) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState("idle");   // idle | working | failed
+  const anchorRef = useRef(null);
+  if (!convId || !token) return null;
+
+  async function save(format) {
+    setState("working");
+    try {
+      await api.exportMessage(convId, messageId, token, format);
+      setState("idle");
+    } catch {
+      setState("failed");
+      setTimeout(() => setState("idle"), 2500);
+    }
+  }
+
+  const items = Object.entries(FORMAT_LABELS)
+    .filter(([format]) => format !== "xlsx" || hasTable(content))
+    .map(([format, label]) => ({ label, icon: <FileIcon width={18} height={18} />,
+      onSelect: () => save(format) }));
+  const title = state === "working" ? "Preparing download…"
+    : state === "failed" ? "Couldn't download. Try again" : "Download as…";
+  return (
+    <div className="menu-anchor action-menu">
+      <button ref={anchorRef} className={`icon-btn small ${state === "working" ? "working" : ""}`}
+        onClick={() => setOpen((o) => !o)} disabled={!content || state === "working"}
+        title={title} aria-label={title} aria-haspopup="menu" aria-expanded={open}>
+        <DownloadIcon width={16} height={16} />
+      </button>
+      {open && (
+        <Menu items={items} label="Download as" anchorRef={anchorRef}
+          className="menu-up menu-left" onClose={() => setOpen(false)} />
+      )}
+    </div>
   );
 }
 
@@ -113,10 +157,11 @@ function EditBox({ initial, hasFiles, hasLater, onCancel, onSave }) {
  *  - your messages: Copy, Edit
  *  - assistant replies: Copy, and Regenerate on the latest reply
  */
-export default function Message({ message, token, busy, isLast, hasLater, onRegenerate, onEdit,
-  onSuggest, closed }) {
+export default function Message({ message, token, convId, busy, isLast, hasLater, onRegenerate,
+  onEdit, onSuggest, closed }) {
   const { id, role, content, attachments = [], suggestions = [], sources = [] } = message;
   const [editing, setEditing] = useState(false);
+  const documentsOn = usePlugin("documents");
   const saved = typeof id === "number"; // optimistic messages can't be edited yet
 
   if (role === "user") {
@@ -168,12 +213,20 @@ export default function Message({ message, token, busy, isLast, hasLater, onRege
       <div className="avatar" aria-hidden="true"><SparkIcon width={16} height={16} /></div>
       <div className="assistant-body">
         <div className="assistant-text">{content}</div>
+        {attachments.length > 0 && (   /* files made for this answer, e.g. a PDF of it */
+          <div className="assistant-files">
+            {attachments.map((a) => (
+              <Attachment key={a.key || a.id} att={a} token={token} convertible={false} />
+            ))}
+          </div>
+        )}
         <Sources sources={sources} />
         {message.notice && <p className="reply-notice">{message.notice}</p>}
         {message.erp_note && <p className="erp-note">{message.erp_note}</p>}
         <div className="msg-actions">
           <CopyButton text={content} label="Copy reply" />
           <ReadAloudButton id={id} text={content} />
+          {saved && documentsOn && <DownloadButton convId={convId} messageId={id} token={token} content={content} />}
           {isLast && saved && (
             <button className="icon-btn small" onClick={() => onRegenerate(id)} disabled={busy}
               title="Regenerate response" aria-label="Regenerate response">

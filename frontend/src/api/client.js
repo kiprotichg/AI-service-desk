@@ -112,6 +112,29 @@ async function userRequest(path, options = {}) {
 
 const asCustomer = (token) => ({ "X-Conversation-Token": token });
 
+/** Save a blob as a file in the browser's Downloads. */
+function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+/** Fetch a file the server makes and save it under the name the server gives it.
+ * token: the chat's token, or null to use the signed-in account (Library). */
+async function download(path, token, fallbackName) {
+  const res = token ? await request(path, { headers: asCustomer(token), raw: true })
+    : await userRequest(path, { raw: true });
+  const disposition = res.headers.get("Content-Disposition") || "";
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const plain = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  saveBlob(await res.blob(), (encoded && decodeURIComponent(encoded)) || plain || fallbackName);
+}
+
 export const api = {
   health: () => request("/health"),
   config: () => request("/config"),   // help desk contact, email set up, login required
@@ -237,6 +260,35 @@ export const api = {
   renameProject: (id, name) => userRequest(`/projects/${id}`, { method: "PATCH", body: { name } }),
   deleteProject: (id) => userRequest(`/projects/${id}`, { method: "DELETE" }),
   /** Fetch an uploaded file as a Blob (the token can't go on an <img src>). */
+  /** Download an answer as pdf, docx, xlsx, md or txt. */
+  exportMessage: (convId, messageId, token, format) =>
+    download(`/conversations/${convId}/messages/${messageId}/export?format=${format}`, token,
+      `answer.${format}`),
+  /** Download an uploaded file converted to another format. */
+  convertAttachment: (attachmentId, token, format) =>
+    download(`/attachments/${attachmentId}/convert?format=${format}`, token, `file.${format}`),
+  /** Download a file from the Library (as its owner) under its own name. */
+  downloadFile: (attachmentId, filename) => download(`/attachments/${attachmentId}`, null, filename),
+  /** Convert a Library file, as its owner. */
+  convertFile: (attachmentId, format) =>
+    download(`/attachments/${attachmentId}/convert?format=${format}`, null, `file.${format}`),
+  /** A Library image as a blob, for its thumbnail. */
+  fileBlob: async (attachmentId) =>
+    (await userRequest(`/attachments/${attachmentId}`, { raw: true })).blob(),
+
+  // search, library and plugins (signed-in users)
+  searchChats: (q) => userRequest(`/users/me/search?q=${encodeURIComponent(q)}`),
+  myFiles: (kind = "all", q = "") =>
+    userRequest(`/users/me/files?kind=${kind}&q=${encodeURIComponent(q)}`),
+  listPlugins: () => userRequest("/plugins"),
+  listScheduled: () => userRequest("/scheduled"),
+  createScheduled: (task) => userRequest("/scheduled", { method: "POST", body: task }),
+  updateScheduled: (id, changes) => userRequest(`/scheduled/${id}`, { method: "PATCH", body: changes }),
+  deleteScheduled: (id) => userRequest(`/scheduled/${id}`, { method: "DELETE" }),
+  runScheduled: (id) => userRequest(`/scheduled/${id}/run`, { method: "POST" }),
+  /** Returns {plugins, user}. */
+  setPlugin: (id, enabled) => userRequest(`/plugins/${id}`, { method: "PATCH", body: { enabled } }),
+
   attachmentBlob: async (attachmentId, token) => {
     const res = await request(`/attachments/${attachmentId}`,
       { headers: asCustomer(token), raw: true });

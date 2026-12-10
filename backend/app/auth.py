@@ -142,6 +142,12 @@ def issue_conversation_token(conversation):
     return _serializer(CUSTOMER_SALT).dumps({"conv_id": conversation.id})
 
 
+def owns_conversation(conv):
+    """The signed-in user is this chat's owner (the Library opens files this way)."""
+    user = current_user()
+    return user is not None and conv is not None and conv.user_id == user.id
+
+
 def has_conversation_access(conv_id):
     data = _load(request.headers.get("X-Conversation-Token"), CUSTOMER_SALT,
                  current_app.config["CONVERSATION_TOKEN_MAX_AGE"])

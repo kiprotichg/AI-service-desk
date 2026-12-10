@@ -4,7 +4,7 @@ import { api } from "../api/client.js";
 export const MAX_FILES = 3;
 const MAX_BINARY = 5 * 1024 * 1024;
 const MAX_TEXT = 200 * 1024;
-const BINARY_EXT = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf"];
+const BINARY_EXT = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".docx", ".xlsx"];
 const TEXT_EXT = [".txt", ".md", ".csv", ".json", ".log"];
 export const ACCEPT = [...BINARY_EXT, ...TEXT_EXT].join(",");
 
@@ -20,7 +20,8 @@ export function checkFile(file) {
   if (TEXT_EXT.includes(e)) {
     return file.size > MAX_TEXT ? `${file.name} is larger than 200 KB` : null;
   }
-  return `${file.name}: only images, PDFs and text files (${TEXT_EXT.join(", ")}) can be attached`;
+  return `${file.name}: only images, PDFs, Word (.docx), Excel (.xlsx) and text files `
+    + `(${TEXT_EXT.join(", ")}) can be attached`;
 }
 
 export function formatSize(bytes) {

@@ -70,6 +70,8 @@ class User(db.Model):
     # email). Accounts from before verification existed are NULL: they confirm once.
     email_verified = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime(timezone=True), default=utcnow)
+    # Plugins this user switched off, as a JSON list of ids (empty: all on).
+    disabled_plugins = db.Column(db.Text)
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -106,6 +108,18 @@ class User(db.Model):
         return self._confirmed(cfg) and (self._listed_in(cfg, "ADMIN_EMAILS")
                                          or self._listed_in(cfg, "SUPER_ADMIN_EMAILS"))
 
+    @property
+    def disabled_plugin_ids(self):
+        try:
+            return set(json.loads(self.disabled_plugins or "[]"))
+        except ValueError:
+            return set()
+
+    def set_plugin(self, plugin_id, enabled):
+        off = self.disabled_plugin_ids
+        (off.discard if enabled else off.add)(plugin_id)
+        self.disabled_plugins = json.dumps(sorted(off))
+
     def _grant(self):
         return AccessGrant.query.filter_by(email=(self.email or "").strip().lower()).first()
 
@@ -134,7 +148,13 @@ class User(db.Model):
         return {"id": self.id, "name": self.name, "email": self.email,
                 "email_verified": bool(self.email_verified), "is_admin": self.is_admin,
                 "is_super_admin": self.is_super_admin, "agent_access": self.has_agent_access,
-                "agent_suspended": self.agent_suspended}
+                "agent_suspended": self.agent_suspended,
+                # Plugins switched on and usable here: {"web_search": true, ...}
+                "plugins": self.plugin_states()}
+
+    def plugin_states(self):
+        from .services import plugins
+        return {p["id"]: p["enabled"] for p in plugins.listing(self) if not p.get("later")}
 
 
 class PasswordReset(db.Model):
@@ -276,8 +296,11 @@ class Attachment(db.Model):
         return "image" if self.mime_type.startswith("image/") else "file"
 
     def to_dict(self):
+        from .services.documents import convert_targets
         return {"id": self.id, "filename": self.filename, "mime_type": self.mime_type,
                 "size": self.size, "kind": self.kind,
+                # Formats this upload can be converted to (PDF, Word, Excel, ...).
+                "convert_to": convert_targets(self.mime_type),
                 # Unique per upload even if an older database reuses ids; the browser
                 # keys its image cache on this. Not a secret: downloads need the token.
                 "key": self.stored_name[:16]}
@@ -323,3 +346,38 @@ class FAQ(db.Model):
     def to_dict(self):
         return {"id": self.id, "question": self.question, "answer": self.answer,
                 "keywords": self.keywords, "module": self.module or "service"}
+
+
+class ScheduledTask(db.Model):
+    """A question the assistant answers by itself on a schedule; answers go to one chat."""
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    title = db.Column(db.String(80), nullable=False)
+    prompt = db.Column(db.Text, nullable=False)
+    mode = db.Column(db.String(20), default="general")     # service | sales | general
+    frequency = db.Column(db.String(10), nullable=False)    # once | daily | weekdays | weekly | monthly
+    time_of_day = db.Column(db.String(5), nullable=False)   # "08:00", in the task's time zone
+    weekday = db.Column(db.Integer)                         # weekly: 0 = Monday
+    day_of_month = db.Column(db.Integer)                    # monthly: 1-31 (short months: last day)
+    run_on = db.Column(db.String(10))                       # once: "2026-12-11"
+    timezone = db.Column(db.String(64), default="UTC")
+    web_search = db.Column(db.Boolean, default=False)
+    email_me = db.Column(db.Boolean, default=False)
+    enabled = db.Column(db.Boolean, default=True)
+    next_run_at = db.Column(db.DateTime(timezone=True), index=True)   # UTC; None = nothing due
+    last_run_at = db.Column(db.DateTime(timezone=True))
+    last_status = db.Column(db.String(10))                  # ok | failed
+    last_error = db.Column(db.String(300))
+    conversation_id = db.Column(db.Integer, db.ForeignKey("conversation.id", ondelete="SET NULL"))
+    created_at = db.Column(db.DateTime(timezone=True), default=utcnow)
+
+    def to_dict(self):
+        iso = lambda d: d.replace(tzinfo=d.tzinfo or timezone.utc).isoformat() if d else None
+        return {"id": self.id, "title": self.title, "prompt": self.prompt, "mode": self.mode,
+                "frequency": self.frequency, "time": self.time_of_day, "weekday": self.weekday,
+                "day_of_month": self.day_of_month, "run_on": self.run_on,
+                "timezone": self.timezone, "web_search": bool(self.web_search),
+                "email_me": bool(self.email_me), "enabled": bool(self.enabled),
+                "next_run_at": iso(self.next_run_at), "last_run_at": iso(self.last_run_at),
+                "last_status": self.last_status, "last_error": self.last_error,
+                "conversation_id": self.conversation_id}
