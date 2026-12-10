@@ -1,30 +1,35 @@
 import { useState } from "react";
 import { api } from "../api/client.js";
 
+/**
+ * Shared agent sign-in, for people whose own account has no Agent tools access.
+ * Only a super admin can reset this password (Settings > Agent login password).
+ */
 export default function LoginForm({ onLogin }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  async function submit(e) {
+  async function submitLogin(e) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
       onLogin(await api.login(username.trim(), password));
     } catch (err) {
-      setError(err.message);
       setPassword("");
+      setError(err.message);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form className="card start" onSubmit={submit}>
+    <form className="card start" onSubmit={submitLogin}>
       <h2>Agent sign in</h2>
-      <p className="muted">Tickets and analytics are for support agents only.</p>
+      <p className="muted">Tickets and analytics are for support agents. Sign in with the agent
+        login, or ask a super admin to give your account access.</p>
       <label htmlFor="username">Username</label>
       <input id="username" value={username} onChange={(e) => setUsername(e.target.value)}
         autoComplete="username" required />
@@ -35,6 +40,7 @@ export default function LoginForm({ onLogin }) {
         {busy ? "Signing in…" : "Sign in"}
       </button>
       {error && <p className="error" role="alert">{error}</p>}
+      <p className="muted small-hint">Forgot the password? Only a super admin can reset it.</p>
     </form>
   );
 }

@@ -17,6 +17,8 @@ class Agent(db.Model):
     username = db.Column(db.String(80), unique=True, nullable=False)
     password_hash = db.Column(db.String(256), nullable=False)
     is_active = db.Column(db.Boolean, default=True, nullable=False)
+    # Where "Forgot password?" sends the reset code (AGENT_EMAIL, or create-agent --email).
+    email = db.Column(db.String(254))
     created_at = db.Column(db.DateTime(timezone=True), default=utcnow)
 
     def set_password(self, password):
@@ -27,6 +29,30 @@ class Agent(db.Model):
 
     def to_dict(self):
         return {"id": self.id, "username": self.username}
+
+
+class AgentReset(db.Model):
+    """A 6-digit password reset code emailed to an agent. Only a keyed hash is stored."""
+    id = db.Column(db.Integer, primary_key=True)
+    agent_id = db.Column(db.Integer, db.ForeignKey("agent.id"), nullable=False, index=True)
+    code_hash = db.Column(db.String(64), nullable=False)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    attempts = db.Column(db.Integer, default=0, nullable=False)
+    used = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utcnow)
+
+
+class AccessGrant(db.Model):
+    """An email a super admin allowed to see the Agent tools (Tickets, Analytics).
+    Kept by email, so it can be granted before that person registers."""
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(254), unique=True, nullable=False)   # stored lower-case
+    granted_by = db.Column(db.String(254))
+    created_at = db.Column(db.DateTime(timezone=True), default=utcnow)
+
+    def to_dict(self):
+        return {"email": self.email, "granted_by": self.granted_by,
+                "created_at": self.created_at.isoformat() if self.created_at else None}
 
 
 class User(db.Model):
@@ -48,21 +74,52 @@ class User(db.Model):
     def check_password(self, password):
         return check_password_hash(self.password_hash, password)
 
+    def _confirmed(self, cfg):
+        return bool(self.email_verified or not cfg.get("REQUIRE_EMAIL_VERIFICATION", True))
+
+    def _listed_in(self, cfg, key):
+        listed = {e.strip().lower() for e in (cfg.get(key) or "").split(",") if "@" in e}
+        return (self.email or "").strip().lower() in listed
+
+    @property
+    def is_super_admin(self):
+        """Super admins (SUPER_ADMIN_EMAILS) are admins who can also grant Agent tools
+        access to others from the app. Only once the email is confirmed."""
+        try:
+            cfg = current_app.config
+        except RuntimeError:
+            return False
+        return self._confirmed(cfg) and self._listed_in(cfg, "SUPER_ADMIN_EMAILS")
+
     @property
     def is_admin(self):
-        """Admins see the Agent tools (Tickets, Analytics) in the app. Set by ADMIN_EMAILS,
-        and only once the email is confirmed, so nobody can claim an admin's address."""
+        """Admins see the Agent tools (Tickets, Analytics) and private ERP data. Set by
+        ADMIN_EMAILS (or SUPER_ADMIN_EMAILS), and only once the email is confirmed, so
+        nobody can claim an admin's address."""
         try:
             cfg = current_app.config
         except RuntimeError:   # outside the app (e.g. a plain script)
             return False
-        admins = {e.strip().lower() for e in (cfg.get("ADMIN_EMAILS") or "").split(",") if "@" in e}
-        confirmed = self.email_verified or not cfg.get("REQUIRE_EMAIL_VERIFICATION", True)
-        return bool(confirmed) and (self.email or "").strip().lower() in admins
+        return self._confirmed(cfg) and (self._listed_in(cfg, "ADMIN_EMAILS")
+                                         or self._listed_in(cfg, "SUPER_ADMIN_EMAILS"))
+
+    @property
+    def has_agent_access(self):
+        """Sees the Agent tools: an admin, or someone a super admin granted access to.
+        A grant opens Tickets and Analytics only, not private ERP data."""
+        if self.is_admin:
+            return True
+        try:
+            cfg = current_app.config
+        except RuntimeError:
+            return False
+        email = (self.email or "").strip().lower()
+        return self._confirmed(cfg) and AccessGrant.query.filter_by(email=email).first() is not None
 
     def to_dict(self):
         return {"id": self.id, "name": self.name, "email": self.email,
-                "email_verified": bool(self.email_verified), "is_admin": self.is_admin}
+                "email_verified": bool(self.email_verified), "is_admin": self.is_admin,
+                "is_super_admin": self.is_super_admin, "agent_access": self.has_agent_access}
 
 
 class PasswordReset(db.Model):

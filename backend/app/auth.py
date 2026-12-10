@@ -41,7 +41,7 @@ def unauthorized(msg="Authentication required"):
 
 # ------------------------------------------------------------------ agents
 def issue_agent_token(agent):
-    return _serializer(AGENT_SALT).dumps({"agent_id": agent.id})
+    return _serializer(AGENT_SALT).dumps({"agent_id": agent.id, "pv": _password_fingerprint(agent)})
 
 
 def current_agent():
@@ -50,17 +50,45 @@ def current_agent():
         header = request.headers.get("Authorization", "")
         token = header[7:] if header.startswith("Bearer ") else None
         data = _load(token, AGENT_SALT, current_app.config["AGENT_TOKEN_MAX_AGE"])
-        agent = db.session.get(Agent, data["agent_id"]) if data else None
-        g.agent = agent if agent and agent.is_active else None
+        agent = db.session.get(Agent, data.get("agent_id")) if isinstance(data, dict) else None
+        ok = (agent is not None and agent.is_active
+              and hmac.compare_digest(str(data.get("pv", "")), _password_fingerprint(agent)))
+        g.agent = agent if ok else None
     return g.agent
 
 
-def agent_required(view):
+def has_staff_access():
+    """True for the shared agent login, or a signed-in user allowed the Agent tools
+    (an admin, a super admin, or someone a super admin granted access to)."""
+    if current_agent() is not None:
+        return True
+    user = current_user()
+    return user is not None and user.has_agent_access
+
+
+def super_admin_required(view):
+    """Only a signed-in super admin (SUPER_ADMIN_EMAILS, email confirmed)."""
     @wraps(view)
     def wrapper(*args, **kwargs):
-        if current_agent() is None:
-            return unauthorized()
+        user = current_user()
+        if user is None:
+            return unauthorized("Please sign in")
+        if not user.is_super_admin:
+            return jsonify({"error": "Only a super admin can do this"}), 403
         return view(*args, **kwargs)
+    return wrapper
+
+
+def agent_required(view):
+    """Agent tools (Tickets, Analytics): the agent login, or a user with access."""
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if has_staff_access():
+            return view(*args, **kwargs)
+        if current_user() is not None:   # signed in, but no access (or it was removed)
+            return jsonify({"error": "You don't have access to the Agent tools. "
+                                     "Ask a super admin for access."}), 403
+        return unauthorized()
     return wrapper
 
 

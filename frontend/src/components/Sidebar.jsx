@@ -119,7 +119,7 @@ export default function Sidebar({
         <ul>{recent.map(row)}</ul>
       </nav>
 
-      {showAgentTools && (   /* admins only (ADMIN_EMAILS) or a signed-in agent */
+      {showAgentTools && (
       <div className="sidebar-bottom">
         <div className="list-label">Agent tools</div>
         <button className={`nav-item ${view === "tickets" ? "active" : ""}`}

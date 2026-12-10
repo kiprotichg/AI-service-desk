@@ -74,9 +74,13 @@ async function request(path, { method = "GET", body, headers = {}, raw = false,
   return data;
 }
 
-/** Request made as the logged-in agent; a 401 means the session expired. */
+/**
+ * Request for the Agent tools. Uses the shared agent login if there is one, otherwise
+ * the signed-in account (admins and people a super admin gave access to).
+ */
 async function agentRequest(path, options = {}) {
   const token = session.get()?.token;
+  if (!token && userSession.get()?.token) return userRequest(path, options);
   try {
     return await request(path, {
       ...options, headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -131,6 +135,12 @@ export const api = {
   resendVerification: (email) =>
     request("/users/resend-verification", { method: "POST", body: { email } }),
   myChats: () => userRequest("/users/me/conversations"),
+
+  // super admins: who may see the Agent tools
+  listAccess: () => userRequest("/access"),
+  grantAccess: (email) => userRequest("/access", { method: "POST", body: { email } }),
+  revokeAccess: (email) =>
+    userRequest(`/access/${encodeURIComponent(email)}`, { method: "DELETE" }),
   claimChats: (tokens) =>
     userRequest("/users/me/claim-chats", { method: "POST", body: { tokens } }),
 
@@ -233,6 +243,12 @@ export const api = {
   // agent (support staff)
   login: (username, password) =>
     request("/auth/login", { method: "POST", body: { username, password } }),
+  /** Super admins only: email a reset code for the agent login to AGENT_EMAIL. */
+  agentForgotPassword: () =>
+    userRequest("/auth/forgot-password", { method: "POST", body: {} }),
+  /** Super admins only: new agent password with the emailed code. */
+  agentResetPassword: (code, password) =>
+    userRequest("/auth/reset-password", { method: "POST", body: { code, password } }),
   listTickets: (status) => agentRequest(`/tickets${status ? `?status=${status}` : ""}`),
   updateTicket: (id, changes) =>
     agentRequest(`/tickets/${id}`, { method: "PATCH", body: changes }),

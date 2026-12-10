@@ -413,6 +413,19 @@ td select { padding: 4px 8px; }
 .setting-label { font-weight: 600; font-size: .9rem; }
 .setting-hint { margin: 0; font-size: .8rem; color: var(--muted); }
 .setting input { width: 100%; }
+.access-add { display: flex; gap: 8px; }
+.agent-pw-form { display: flex; flex-direction: column; gap: 8px; }
+.agent-pw-actions { display: flex; gap: 8px; }
+.agent-pw-actions .primary { padding: 6px 14px; border-radius: 10px; }
+.access-add input { flex: 1; min-width: 0; }
+.access-add .primary { white-space: nowrap; padding: 6px 14px; border-radius: 10px; }
+.access-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.access-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; }
+.access-list li > div { display: flex; flex-direction: column; min-width: 0; }
+.access-email { font-size: .875rem; overflow-wrap: anywhere; }
+.access-status { font-size: .75rem; color: var(--muted); }
+.access-status.ready { color: var(--success, #15803d); }
 .segmented { display: flex; gap: 4px; padding: 3px; border-radius: 12px; background: var(--surface-2); flex-wrap: wrap; }
 .segmented button {
   flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -838,3 +851,11 @@ td select { padding: 4px 8px; }
 .read-row { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; }
 .read-row select { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); max-width: 100%; }
 .test-voice { align-self: flex-start; }
+/* Agent sign-in: Forgot password */
+.label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.link-button { border: none; background: none; padding: 0; color: var(--accent); font-weight: 600; font-size: .875rem; cursor: pointer; }
+.link-button:hover:not(:disabled) { text-decoration: underline; }
+.link-button:disabled { color: var(--muted); font-weight: 500; cursor: default; }
+.form-switch { margin: 4px 0 0; font-size: .875rem; color: var(--muted); text-align: center; }
+.form-notice { background: var(--accent-soft); border-radius: 10px; padding: 8px 12px; font-size: .875rem; margin: 0; }
+.small-hint { font-size: .8rem; margin: -2px 0 2px; }

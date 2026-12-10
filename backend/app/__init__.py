@@ -33,8 +33,8 @@ def create_app(config_class=Config):
     CORS(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}},
          allow_headers=["Content-Type", "Authorization", "X-Conversation-Token", "X-User-Token"])
 
-    from .routes import analytics, auth, chat, faqs, files, projects, tickets, users
-    for module in (auth, users, chat, projects, files, tickets, faqs, analytics):
+    from .routes import access, analytics, auth, chat, faqs, files, projects, tickets, users
+    for module in (auth, users, access, chat, projects, files, tickets, faqs, analytics):
         app.register_blueprint(module.bp)
 
     @app.errorhandler(404)
@@ -52,12 +52,15 @@ def create_app(config_class=Config):
 
     @app.cli.command("create-agent")
     @click.argument("username")
+    @click.option("--email", default="", help="Where 'Forgot password?' sends reset codes.")
     @click.password_option()
-    def create_agent(username, password):
+    def create_agent(username, email, password):
         """Create a support agent, or reset an existing agent's password."""
         from .models import Agent
         agent = Agent.query.filter_by(username=username).first() or Agent(username=username)
         agent.set_password(password)
+        if email:
+            agent.email = email.strip().lower()
         db.session.add(agent)
         db.session.commit()
         click.echo(f"Agent '{username}' saved.")
@@ -131,7 +134,8 @@ def create_app(config_class=Config):
         _add_missing_columns()
         from .seed import seed_agent, seed_faqs
         seed_faqs()
-        seed_agent(app.config["AGENT_USERNAME"], app.config["AGENT_PASSWORD"])
+        seed_agent(app.config["AGENT_USERNAME"], app.config["AGENT_PASSWORD"],
+                   app.config.get("AGENT_EMAIL", ""))
 
     from .services import erp
     if erp.erp_enabled(app) and not app.config.get("TESTING"):

@@ -370,15 +370,23 @@ After signing in:
   account that signs in there.
 - **Profile menu:** shows your name and email, Settings, agent tools sign-in, and
   **Sign out**.
-- **Agents are separate:** the agent sign-in under Agent tools still guards Tickets
-  and Analytics for support staff, so users can't see each other's tickets.
-- **Agent tools are only shown to admins:**
-  - **Who sees them:** accounts whose confirmed email is in `ADMIN_EMAILS` (comma
-    separated, in `backend/.env` and on Render), or anyone already signed in with the
-    agent login.
-  - **Everyone else:** sees neither the Agent tools section nor "Agent sign in".
-  - **Admins still sign in** to Tickets and Analytics with the agent username and
-    password.
+- **Agent tools (Tickets, Analytics)** are listed in the sidebar for everyone, but only
+  open for:
+  - **Admins:** confirmed emails in `ADMIN_EMAILS` (comma separated, in `backend/.env`
+    and on Render). Admins also see private HR, payroll and bank data in ERP chats.
+  - **Super admins:** confirmed emails in `SUPER_ADMIN_EMAILS`. They're admins who can
+    also manage access in **Settings**.
+  - **People a super admin gave access to** in **Settings → Agent access**. Access is
+    kept by email, so it can be given before the person registers. It opens Tickets
+    and Analytics only, not private ERP data. Removing someone takes effect straight
+    away.
+  - **Anyone signed in with the shared agent login** (`AGENT_USERNAME` /
+    `AGENT_PASSWORD`).
+- **Everyone else** gets the agent sign-in form when they click Tickets or Analytics.
+  Users can't see each other's tickets.
+- **Agent password reset:** only a super admin can reset it, from **Settings → Agent
+  login password**. The 6-digit code goes to `AGENT_EMAIL`, and anyone signed in with
+  the old password is signed out.
 
 ### Email confirmation
 

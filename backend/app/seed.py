@@ -4,14 +4,24 @@ from .extensions import db
 from .models import FAQ, Agent
 
 
-def seed_agent(username, password):
-    """Create the agent from AGENT_USERNAME / AGENT_PASSWORD if it's missing."""
-    if not username or not password or Agent.query.filter_by(username=username).first():
+def seed_agent(username, password, email=""):
+    """Create the agent from AGENT_USERNAME / AGENT_PASSWORD if it's missing, and keep
+    its reset email in step with AGENT_EMAIL. An existing password is never overwritten,
+    so a password reset survives restarts."""
+    if not username:
         return
-    agent = Agent(username=username)
-    agent.set_password(password)
-    db.session.add(agent)
-    db.session.commit()
+    email = (email or "").strip().lower()
+    agent = Agent.query.filter_by(username=username).first()
+    if agent is None:
+        if not password:
+            return
+        agent = Agent(username=username, email=email or None)
+        agent.set_password(password)
+        db.session.add(agent)
+        db.session.commit()
+    elif email and agent.email != email:
+        agent.email = email
+        db.session.commit()
 
 
 # (question, answer, keywords) per module. These are generic SAMPLES of a typical ERP

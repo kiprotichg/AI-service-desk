@@ -50,6 +50,9 @@ export default function App() {
   const [chatMode, setChatMode] = useState(() => settingsStore.load().defaultMode);
   const [view, setView] = useState("chat");             // chat | tickets | analytics
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // "Agent sign in" from the profile menu: show the shared agent sign-in form even to
+  // someone whose account already opens the Agent tools.
+  const [agentFormOpen, setAgentFormOpen] = useState(false);
   const [toast, setToast] = useState(null);             // e.g. the sign-in greeting
   const [projects, setProjects] = useState(null);       // null until signed in (they need an account)
   const [temporary, setTemporary] = useState(false);    // next new chat isn't saved
@@ -349,6 +352,7 @@ export default function App() {
   }
 
   function handleLogin({ token, agent }) {
+    setAgentFormOpen(false);
     session.set({ token, agent });
     setAgent(agent);
     // Greet with the time of day at the moment of signing in.
@@ -369,9 +373,13 @@ export default function App() {
   }
 
   const title = view === "tickets" ? "Tickets" : "Analytics";
-  // Agent tools (Tickets, Analytics) are only for admins (ADMIN_EMAILS on the server) or
-  // someone already signed in as an agent. Without accounts, they stay as before.
-  const showAgentTools = Boolean(agent || user?.is_admin || (config && !config.require_login));
+  // Agent tools (Tickets, Analytics) are always listed in the sidebar. Opening them
+  // still needs access (see `staff`); others get the agent sign-in form.
+  const showAgentTools = true;
+  // Who can open the Agent tools without the separate agent sign-in: anyone whose own
+  // account has access. The shared agent login still works where there are no accounts.
+  const staff = Boolean(agent || user?.agent_access);
+  const showAgentForm = !agent && (!staff || agentFormOpen);
   const helpdesk = config?.helpdesk ?? null;
   const displayName = user?.name || settings.name || agent?.username;
 
@@ -394,7 +402,7 @@ export default function App() {
       <Sidebar
         open={sidebarOpen} onToggle={toggleSidebar} chats={chats} activeId={active?.id}
         view={view} onNewChat={newChat} onSelectChat={selectChat}
-        onOpenView={(v) => { setView(v); closeOnPhone(); }}
+        onOpenView={(v) => { setView(v); setAgentFormOpen(false); closeOnPhone(); }}
         projects={projects} chatMenuItems={chatMenuItems} projectMenuItems={projectMenuItems}
         onNewProject={newProject} showAgentTools={showAgentTools}
       />
@@ -455,7 +463,7 @@ export default function App() {
             <ProfileMenu user={user} agent={agent} name={settings.name} showAgentTools={showAgentTools}
               onSettings={() => setSettingsOpen(true)} onSignOut={resetAfterSignOut}
               onAgentSignOut={agentSignOut}
-              onSignIn={() => { setView("tickets"); closeOnPhone(); }} />
+              onSignIn={() => { setView("tickets"); setAgentFormOpen(true); closeOnPhone(); }} />
           </div>
         </header>
 
@@ -475,9 +483,9 @@ export default function App() {
         )}
         {view !== "chat" && (
           <div className="panel-wrap">
-            {!agent && <LoginForm onLogin={handleLogin} />}
-            {agent && view === "tickets" && <TicketsPanel />}
-            {agent && view === "analytics" && <AnalyticsPanel />}
+            {showAgentForm && <LoginForm onLogin={handleLogin} />}
+            {!showAgentForm && view === "tickets" && <TicketsPanel />}
+            {!showAgentForm && view === "analytics" && <AnalyticsPanel />}
           </div>
         )}
       </div>

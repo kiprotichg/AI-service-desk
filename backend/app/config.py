@@ -19,6 +19,8 @@ class Config:
     # Optional: create this agent on startup if it doesn't exist yet.
     AGENT_USERNAME = os.getenv("AGENT_USERNAME")
     AGENT_PASSWORD = os.getenv("AGENT_PASSWORD")
+    # Where the agent's "Forgot password?" reset codes go.
+    AGENT_EMAIL = os.getenv("AGENT_EMAIL", "")
     # Some hosts give postgres:// URLs, which SQLAlchemy rejects; fix the prefix.
     SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL", "sqlite:///service.db").replace(
         "postgres://", "postgresql://", 1
@@ -65,6 +67,9 @@ class Config:
     # Accounts (comma-separated emails) that see the Agent tools (Tickets, Analytics).
     # They still sign in to those with the agent login; everyone else never sees them.
     ADMIN_EMAILS = os.getenv("ADMIN_EMAILS", "")
+    # Super admins (comma-separated emails): admins who can also grant and remove other
+    # people's access to the Agent tools from Settings > Agent access in the app.
+    SUPER_ADMIN_EMAILS = os.getenv("SUPER_ADMIN_EMAILS", "")
     # Only users whose email is at one of these domains get ERP lookups in chat
     # (comma separated, e.g. "idealdynamics.co.ke"). Empty = nobody.
     ERP_ALLOWED_EMAIL_DOMAINS = os.getenv("ERP_ALLOWED_EMAIL_DOMAINS", "")
@@ -121,6 +126,7 @@ class TestConfig(Config):
     ERP_ALLOWED_EMAIL_DOMAINS = ""
     ERP_ALLOWED_EMAILS = ""
     ADMIN_EMAILS = ""
+    SUPER_ADMIN_EMAILS = ""
     # Most tests sign up and use the account straight away; test_verification.py turns it on.
     REQUIRE_EMAIL_VERIFICATION = False
     REQUIRE_LOGIN_CODE = False   # test_login_code.py turns it on
