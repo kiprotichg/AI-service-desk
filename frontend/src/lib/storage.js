@@ -45,7 +45,7 @@ export const sidebarPref = {
 // ---- settings (Settings dialog) -----------------------------------------
 const SETTINGS_KEY = "settings";
 export const DEFAULT_SETTINGS = { name: "", theme: "system", defaultMode: "service",
-                                  webSearch: false, micLang: "en-KE",
+                                  webSearch: false, thinkHarder: false, micLang: "en-KE",
                                   autoRead: false, voiceName: "", readRate: 1,
                                   // Sidebar items shown in the sidebar (true) or under More (false).
                                   sidebar: { search: true, library: true, plugins: true,
@@ -62,6 +62,7 @@ export const settingsStore = {
     if (!MODES.includes(s.defaultMode)) s.defaultMode = "service";
     s.name = typeof s.name === "string" ? s.name.slice(0, 120) : "";
     s.webSearch = s.webSearch === true;
+    s.thinkHarder = s.thinkHarder === true;
     if (!MIC_LANGS.includes(s.micLang)) s.micLang = "en-KE";
     s.autoRead = s.autoRead === true;
     s.voiceName = typeof s.voiceName === "string" ? s.voiceName.slice(0, 200) : "";

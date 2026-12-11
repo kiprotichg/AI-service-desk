@@ -48,6 +48,10 @@ class Config:
     GEMINI_MAX_RETRY_WAIT_SECONDS = float(os.getenv("GEMINI_MAX_RETRY_WAIT_SECONDS", "20") or 0)
     # How much the model thinks before answering: minimal is fastest. Empty = model default.
     GEMINI_THINKING = os.getenv("GEMINI_THINKING", "minimal")
+    # The chat's "Think harder" switch: this model first (then the usual ones), thinking
+    # at this level. Slower and uses more quota, so only when someone asks for it.
+    GEMINI_THINK_HARDER_MODEL = os.getenv("GEMINI_THINK_HARDER_MODEL", "gemini-3.5-flash")
+    GEMINI_THINK_HARDER_LEVEL = os.getenv("GEMINI_THINK_HARDER_LEVEL", "high")
     # Give up on a Gemini request that hasn't answered in this many seconds (then the
     # fallback model is tried), instead of leaving the user waiting for minutes.
     GEMINI_TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "25") or 25)

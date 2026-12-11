@@ -223,6 +223,7 @@ export default function Message({ message, token, convId, busy, isLast, hasLater
         <Sources sources={sources} />
         {message.notice && <p className="reply-notice">{message.notice}</p>}
         {message.erp_note && <p className="erp-note">{message.erp_note}</p>}
+        {message.thought_harder && <p className="thought-note">Thought harder about this answer</p>}
         <div className="msg-actions">
           <CopyButton text={content} label="Copy reply" />
           <ReadAloudButton id={id} text={content} />

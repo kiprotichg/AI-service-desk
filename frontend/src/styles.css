@@ -860,6 +860,7 @@ td select { padding: 4px 8px; }
 /* Under answers that used live ERP lookups. */
 .erp-note { margin: 8px 0 0; font-size: .78rem; color: var(--accent); display: flex; align-items: center; gap: 6px; }
 .erp-note::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex-shrink: 0; }
+.thought-note { margin: 8px 0 0; font-size: .78rem; color: var(--muted); }
 .auth-hint { margin: -4px 0 0; font-size: .8rem; color: var(--muted); }
 /* Read answers aloud */
 .icon-btn.reading { color: var(--accent); background: var(--accent-soft); }
@@ -1050,12 +1051,26 @@ td select { padding: 4px 8px; }
 }
 .small-btn:hover { background: var(--hover); }
 .maps-frame { flex: 1; min-width: 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: var(--surface-2); }
-.maps-frame iframe { width: 100%; height: 100%; min-height: 420px; border: 0; display: block; }
+.maps-map { width: 100%; height: 100%; min-height: 460px; z-index: 0; cursor: crosshair; }
+.maps-map .leaflet-interactive, .maps-map .leaflet-marker-icon { cursor: pointer; }
+.map-pin {
+  display: block; width: 22px; height: 22px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
+  background: var(--brand); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .35);
+}
+.map-pin.picked { background: #e11d48; width: 26px; height: 26px; margin: -4px 0 0 -2px; }
+.map-me {
+  display: block; width: 20px; height: 20px; border-radius: 50%; background: #2563eb;
+  border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(37, 99, 235, .35), 0 1px 4px rgba(0, 0, 0, .35); cursor: grab;
+}
+.radius-select { border-radius: 999px; padding: 6px 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.maps-me-note { margin: 8px 0 0; font-size: .82rem; color: var(--accent); }
+.maps-count { font-size: .78rem; padding: 2px 8px 6px; }
+.maps .leaflet-popup-content { font-size: .85rem; margin: 10px 12px; }
 .maps-note { font-size: .75rem; margin: 10px 0 0; }
 @media (max-width: 800px) {
   .maps-body { flex-direction: column-reverse; }
   .maps-results { width: 100%; max-height: none; }
-  .maps-frame iframe { min-height: 300px; }
+  .maps-map { min-height: 320px; }
 }
 .maps-area { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--warn-bg); }
 .maps-area-note { margin: 0 0 8px; font-size: .85rem; color: var(--warn-text); }

@@ -3,7 +3,7 @@ import { ACCEPT, formatSize } from "../lib/files.js";
 import { MIC_LANGS, speechSupported, useDictation } from "../lib/speech.js";
 import {
   ArrowUpIcon, CameraIcon, ChevronDownIcon, CloseIcon, ConnectorIcon, FileIcon, FolderIcon,
-  GlobeIcon, MicIcon, PaperclipIcon, PlusIcon, SkillsIcon, WaveIcon,
+  GlobeIcon, MicIcon, ThinkIcon, PaperclipIcon, PlusIcon, SkillsIcon, WaveIcon,
 } from "./Icons.jsx";
 import Menu, { placementFor } from "./Menu.jsx";
 import { usePlugin } from "../lib/plugins.js";
@@ -48,7 +48,7 @@ async function captureScreen() {
  */
 export default function Composer({ text, setText, files, onAddFiles, onRemoveFile, onSubmit,
   disabled, busy, autoFocus, placeholder = "Ask anything", onError,
-  webSearch, onToggleWebSearch, chatMode, onChangeMode, projects, projectId, onPickProject,
+  webSearch, onToggleWebSearch, thinkHarder, onToggleThinkHarder, chatMode, onChangeMode, projects, projectId, onPickProject,
   onNewProject, onOpenHelpdesk, onVoice, micLang, onMicLang, temporary }) {
   const webSearchOn = usePlugin("web_search");
   const helpdeskOn = usePlugin("helpdesk");
@@ -169,6 +169,9 @@ export default function Composer({ text, setText, files, onAddFiles, onRemoveFil
     webSearchOn ? { divider: true } : null,
     webSearchOn ? { label: "Web search", icon: <GlobeIcon width={18} height={18} />, checked: webSearch,
       keepOpen: true, onSelect: onToggleWebSearch } : null,
+    onToggleThinkHarder ? { label: "Think harder", hint: "Slower, more careful and precise answers",
+      icon: <ThinkIcon width={18} height={18} />, checked: thinkHarder, keepOpen: true,
+      onSelect: onToggleThinkHarder } : null,
   ];
 
   const langItems = MIC_LANGS.map((l) => ({
@@ -222,6 +225,13 @@ export default function Composer({ text, setText, files, onAddFiles, onRemoveFil
                 className={`menu-left wide ${placement}`} onClose={() => setMenu(null)} />
             )}
           </div>
+          {thinkHarder && onToggleThinkHarder && (
+            <button type="button" className="tool-chip" onClick={onToggleThinkHarder}
+              title="Think harder is on: click to turn it off" aria-label="Turn off Think harder">
+              <ThinkIcon width={15} height={15} /> Think harder
+              <CloseIcon width={13} height={13} className="tool-chip-x" />
+            </button>
+          )}
           {webSearch && webSearchOn && (
             <button type="button" className="tool-chip" onClick={onToggleWebSearch}
               title="Web search is on: click to turn it off" aria-label="Turn off web search">

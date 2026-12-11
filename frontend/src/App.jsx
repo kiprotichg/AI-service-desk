@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { api, session, userSession } from "./api/client.js";
 import { readAloud } from "./lib/speech.js";
 import {
@@ -29,8 +29,10 @@ import SearchDialog from "./components/SearchDialog.jsx";
 import LibraryPanel from "./components/LibraryPanel.jsx";
 import PluginsPanel from "./components/PluginsPanel.jsx";
 import ScheduledPanel from "./components/ScheduledPanel.jsx";
-import MapsPanel from "./components/MapsPanel.jsx";
 import CustomizeSidebarDialog from "./components/CustomizeSidebarDialog.jsx";
+
+// The map library is big, so Maps loads only when it's opened.
+const MapsPanel = lazy(() => import("./components/MapsPanel.jsx"));
 import { PluginsContext } from "./lib/plugins.js";
 
 const isNarrow = () => window.matchMedia("(max-width: 767px)").matches;
@@ -541,6 +543,8 @@ export default function App() {
             temporary={temporary || Boolean(active?.temporary)}
             webSearch={settings.webSearch}
             onToggleWebSearch={() => setSettings((s) => ({ ...s, webSearch: !s.webSearch }))}
+            thinkHarder={settings.thinkHarder}
+            onToggleThinkHarder={() => setSettings((s) => ({ ...s, thinkHarder: !s.thinkHarder }))}
             onChangeMode={setChatMode} projects={projects} projectId={active?.project_id ?? null}
             onPatchChat={patchChat} onNewProject={newProject}
             micLang={settings.micLang} onMicLang={(micLang) => setSettings((s) => ({ ...s, micLang }))}
@@ -555,7 +559,9 @@ export default function App() {
               <ScheduledPanel onChatChanged={(conv) => upsertChat(conv, conv.token)}
                 onOpenChat={(conv) => { upsertChat(conv, conv.token); selectChat(toEntry(conv, conv.token)); }} />
             )}
-            {page === "maps" && <MapsPanel />}
+            {page === "maps" && (
+              <Suspense fallback={<p className="muted">Loading the map…</p>}><MapsPanel /></Suspense>
+            )}
             {agentView && showAgentForm && (
               <LoginForm onLogin={handleLogin}
                 onClose={() => { setAgentFormOpen(false); setView("chat"); }} />

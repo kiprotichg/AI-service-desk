@@ -44,8 +44,10 @@ let draftKey = 0;
  */
 export default function ChatView({ chat, aiMode, chatMode, customerName, greetName,
   onModeLoaded, onChatChanged, onChatMissing, temporary = false, webSearch = false,
-  onToggleWebSearch, onChangeMode, projects, projectId, onPatchChat, onNewProject,
-  micLang = "en-KE", onMicLang, onOpenHelpdesk, autoRead = false }) {
+  onToggleWebSearch, thinkHarder = false, onToggleThinkHarder, onChangeMode, projects,
+  projectId, onPatchChat, onNewProject, micLang = "en-KE", onMicLang, onOpenHelpdesk,
+  autoRead = false }) {
+  const tools = { webSearch, thinkHarder };   // switches sent with each message
   const [conv, setConv] = useState(chat ? { ...chat, status: "open" } : null);
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(Boolean(chat));
@@ -157,7 +159,7 @@ export default function ChatView({ chat, aiMode, chatMode, customerName, greetNa
       const editAnswer = (fn) =>
         setMessages((m) => m.map((x) => (x.id === answerId ? { ...x, content: fn(x.content) } : x)));
       const res = await api.sendMessageStream(current.id, current.token, content,
-        draft.map((f) => f.file), chatMode, webSearch, (ev) => {
+        draft.map((f) => f.file), chatMode, tools, (ev) => {
           if (ev.type === "start") {
             asked = ev.user_message;
             // Reuse the local copies for display instead of downloading them again.
@@ -229,7 +231,7 @@ export default function ChatView({ chat, aiMode, chatMode, customerName, greetNa
   function regenerate(replyId) {
     rework(
       (m) => m.filter((x) => x.id !== replyId),
-      () => api.regenerate(conv.id, conv.token, replyId, chatMode, webSearch),
+      () => api.regenerate(conv.id, conv.token, replyId, chatMode, tools),
       (m, res) => [...m, res.reply],
     );
   }
@@ -241,7 +243,7 @@ export default function ChatView({ chat, aiMode, chatMode, customerName, greetNa
         const i = m.findIndex((x) => x.id === messageId);
         return [...m.slice(0, i), { ...m[i], content: newText }];
       },
-      () => api.editMessage(conv.id, conv.token, messageId, newText, chatMode, webSearch),
+      () => api.editMessage(conv.id, conv.token, messageId, newText, chatMode, tools),
       (m, res) => [...m.map((x) => (x.id === messageId ? res.user_message : x)), res.reply],
     );
   }
@@ -271,6 +273,7 @@ export default function ChatView({ chat, aiMode, chatMode, customerName, greetNa
       onRemoveFile={removeFile} onSubmit={() => send()} disabled={closed} busy={sending}
       autoFocus placeholder={EMPTY[chatMode].placeholder} onError={setError}
       webSearch={webSearch} onToggleWebSearch={onToggleWebSearch}
+      thinkHarder={thinkHarder} onToggleThinkHarder={onToggleThinkHarder}
       chatMode={chatMode} onChangeMode={onChangeMode}
       projects={projects} projectId={conv?.id ? projectId : pendingProject}
       onPickProject={pickProject} onNewProject={newProjectHere}

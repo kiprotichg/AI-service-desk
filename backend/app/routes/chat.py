@@ -132,7 +132,7 @@ def _question(user_msg, conv):
     return f"{user_msg.content}\n\n[{documents.instructions_for(fmt)}]", fmt
 
 
-def _answer(conv, user_msg, prior, mode, web_search=False):
+def _answer(conv, user_msg, prior, mode, web_search=False, think_harder=False):
     """Ask the AI to reply to user_msg (given the earlier messages) and store the reply.
 
     Shared by sending, regenerating and editing. Opens or updates the chat's ticket.
@@ -142,7 +142,8 @@ def _answer(conv, user_msg, prior, mode, web_search=False):
     question, doc_format = _question(user_msg, conv)
     web_search = web_search and _plugin_on(conv, "web_search")
     ai = ai_service.generate_reply(history, question, current_parts, mode=mode,
-                                   web_search=web_search, erp_lookups=_erp_allowed(conv))
+                                   web_search=web_search, erp_lookups=_erp_allowed(conv),
+                                   think_harder=think_harder)
     bot_msg, ticket = _store_answer(conv, user_msg, ai, mode, doc_format)
     return ai, bot_msg, ticket
 
@@ -192,7 +193,7 @@ def _ndjson(obj):
     return json.dumps(obj) + "\n"
 
 
-def _stream_answer(conv, user_msg, prior, mode, web_search):
+def _stream_answer(conv, user_msg, prior, mode, web_search, think_harder=False):
     """Send the answer as it's written: one JSON object per line.
 
     {"type": "start", "user_message"}, then {"type": "delta", "text"} pieces
@@ -212,7 +213,8 @@ def _stream_answer(conv, user_msg, prior, mode, web_search):
             ai = None
             for kind, value in ai_service.stream_reply(history, ai_question, parts,
                                                        mode=mode, web_search=web_search,
-                                                       erp_lookups=erp_lookups):
+                                                       erp_lookups=erp_lookups,
+                                                       think_harder=think_harder):
                 if kind == "delta":
                     yield _ndjson({"type": "delta", "text": value})
                 elif kind == "reset":
@@ -239,7 +241,8 @@ def _stream_answer(conv, user_msg, prior, mode, web_search):
 def _reply_body(conv, ai, bot_msg, ticket, **extra):
     erp_note = (f"Includes live data from the ERP ({current_app.config.get('ERP_COMPANY')})."
                 if ai.erp_lookups else "")
-    return {"reply": {**bot_msg.to_dict(), "notice": ai.notice, "erp_note": erp_note},
+    return {"reply": {**bot_msg.to_dict(), "notice": ai.notice, "erp_note": erp_note,
+                      "thought_harder": bool(getattr(ai, "thought_harder", False))},
             "source": ai.source,
             "conversation": conv.to_dict(),
             "ticket": ticket.to_dict() if ticket else None, **extra}
@@ -278,8 +281,10 @@ def send_message(conv_id):
         conv.title = (content or new_files[0].filename)[:60]
     if request.args.get("stream") == "1":
         db.session.commit()   # the question is kept even if answering fails
-        return _stream_answer(conv, user_msg, prior, mode, _flag(fields.get("web_search")))
-    ai, bot_msg, ticket = _answer(conv, user_msg, prior, mode, _flag(fields.get("web_search")))
+        return _stream_answer(conv, user_msg, prior, mode, _flag(fields.get("web_search")),
+                              _flag(fields.get("think_harder")))
+    ai, bot_msg, ticket = _answer(conv, user_msg, prior, mode, _flag(fields.get("web_search")),
+                                  _flag(fields.get("think_harder")))
     db.session.commit()
     return jsonify(_reply_body(conv, ai, bot_msg, ticket,
                                user_message=user_msg.to_dict())), 201
@@ -306,7 +311,7 @@ def regenerate_reply(conv_id, message_id):
     old_reply, user_msg = msgs[-1], msgs[-2]
     conv.messages.remove(old_reply)  # delete-orphan: the old reply row is deleted
     ai, bot_msg, ticket = _answer(conv, user_msg, msgs[:-2], mode,
-                                  _flag(data.get("web_search")))
+                                  _flag(data.get("web_search")), _flag(data.get("think_harder")))
     db.session.commit()
     return jsonify(_reply_body(conv, ai, bot_msg, ticket, replaced_id=message_id,
                                user_message=user_msg.to_dict())), 201
@@ -347,7 +352,8 @@ def edit_message(conv_id, message_id):
     prior = [m for m in msgs if m.id < target.id]
     if not any(m.role == "user" for m in prior):  # the first question names the chat
         conv.title = (content or target.attachments[0].filename)[:60]
-    ai, bot_msg, ticket = _answer(conv, target, prior, mode, _flag(data.get("web_search")))
+    ai, bot_msg, ticket = _answer(conv, target, prior, mode, _flag(data.get("web_search")),
+                                  _flag(data.get("think_harder")))
     db.session.commit()
     attachments.delete_files(removed_files)  # only after the rows are gone
     return jsonify(_reply_body(conv, ai, bot_msg, ticket, user_message=target.to_dict(),

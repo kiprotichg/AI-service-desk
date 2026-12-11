@@ -168,9 +168,21 @@ parts to this job?"). Each one is a single question of at most 70 characters, ab
 what you just discussed, and something you could answer well in this mode. Don't
 repeat the user's message or anything already answered, and don't number them."""
 
-SERVICE_PROMPT += SUGGESTIONS_RULE
-SALES_PROMPT += SUGGESTIONS_RULE
-GENERAL_PROMPT += SUGGESTIONS_RULE
+PRECISION_RULE = """
+
+Precision: answer the exact question in your first sentence, then give the details.
+Use figures, names, document numbers and dates exactly as they appear in the data,
+articles, search results or files you were given: never round, estimate, or fill a gap
+with a guess. With any number or list taken from data, say what it covers (company,
+date or period, and the status or filter used), and give the total when you list items.
+If the question is ambiguous in a way that would change the answer (which customer,
+which period, which document), ask one short question instead of guessing. If something
+is uncertain or missing from what you have, say exactly what is missing. Leave out
+filler and repeated caveats."""
+
+SERVICE_PROMPT += PRECISION_RULE + SUGGESTIONS_RULE
+SALES_PROMPT += PRECISION_RULE + SUGGESTIONS_RULE
+GENERAL_PROMPT += PRECISION_RULE + SUGGESTIONS_RULE
 
 PROMPTS = {"service": SERVICE_PROMPT, "sales": SALES_PROMPT, "general": GENERAL_PROMPT}
 
@@ -207,11 +219,12 @@ class AIReply:
     sources: list = field(default_factory=list)      # [{"title", "url"}] from web search
     erp_lookups: list = field(default_factory=list)  # names of ERP lookups the answer used
     notice: str = ""                                  # e.g. web search couldn't be used
+    thought_harder: bool = False                      # answered with "Think harder" on
     source: str = "offline"  # "claude" | "gemini" | "offline"
 
 
 def generate_reply(history, user_message, attachments=(), mode="service", web_search=False,
-                   erp_lookups=False):
+                   erp_lookups=False, think_harder=False):
     """Reply to user_message (plus any uploaded files).
 
     history: [{"role", "content", "attachments": [FilePart]}] oldest first,
@@ -221,6 +234,7 @@ def generate_reply(history, user_message, attachments=(), mode="service", web_se
     web_search: let the model search the web (Gemini: Google Search grounding;
     Claude: the web search tool). If that call fails, it's retried without search.
     erp_lookups: let the model look up live ERP data (Gemini only; see erp_tools).
+    think_harder: reason longer, on the stronger model (Gemini; the "Think harder" switch).
     """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
@@ -230,7 +244,7 @@ def generate_reply(history, user_message, attachments=(), mode="service", web_se
     if erp_lookups and _uses_erp(mode):
         reply = None
         for kind, value in stream_reply(history, user_message, attachments, mode, web_search,
-                                        erp_lookups=True):
+                                        erp_lookups=True, think_harder=think_harder):
             if kind == "done":
                 reply = value
         return reply
@@ -249,7 +263,7 @@ def generate_reply(history, user_message, attachments=(), mode="service", web_se
                 reply = _PROVIDERS[provider](
                     history[-cfg["MAX_HISTORY_MESSAGES"]:],
                     _user_turn(user_message, faqs, attachments, mode, search),
-                    attachments, PROMPTS[mode], web_search=search)
+                    attachments, PROMPTS[mode], web_search=search, think=think_harder)
                 if web_search and not search:
                     reply.notice = WEB_SEARCH_UNAVAILABLE
                 break
@@ -267,11 +281,12 @@ def generate_reply(history, user_message, attachments=(), mode="service", web_se
         reply = _offline_reply(user_message, faqs, has_files=bool(attachments), mode=mode)
         if web_search:
             reply.notice = WEB_SEARCH_UNAVAILABLE
-    return _finish(reply, user_message, mode)
+    return _finish(reply, user_message, mode, think_harder)
 
 
-def _finish(reply, user_message, mode):
+def _finish(reply, user_message, mode, think_harder=False):
     """Rules every reply gets, whichever model (or the offline responder) wrote it."""
+    reply.thought_harder = bool(think_harder and reply.source == "gemini")
     if mode == "general":
         # General mode never opens tickets, whatever the model returned.
         reply.escalate = False
@@ -332,7 +347,7 @@ def _uses_erp(mode):
 
 
 def stream_reply(history, user_message, attachments=(), mode="service", web_search=False,
-                 erp_lookups=False):
+                 erp_lookups=False, think_harder=False):
     """Like generate_reply, but yields the answer while it's being written.
 
     Yields ("delta", text) pieces, possibly ("reset", None) if a half-written answer
@@ -348,7 +363,8 @@ def stream_reply(history, user_message, attachments=(), mode="service", web_sear
         return
     cfg = current_app.config
     if not (cfg["AI_ENABLED"] and cfg["AI_PROVIDER"] == "gemini"):
-        reply = generate_reply(history, user_message, attachments, mode, web_search)  # no lookups
+        reply = generate_reply(history, user_message, attachments, mode, web_search,  # no lookups
+                               think_harder=think_harder)
         yield ("delta", reply.reply)
         yield ("done", reply)
         return
@@ -368,7 +384,8 @@ def stream_reply(history, user_message, attachments=(), mode="service", web_sear
             turn = _user_turn(user_message, faqs, attachments, mode, search)
             for kind, value in _gemini_stream(history, turn, attachments, system, search,
                                               mode, user_message, lookups=lookups,
-                                              full_access=erp_lookups == "full"):
+                                              full_access=erp_lookups == "full",
+                                              think=think_harder):
                 if kind == "delta":
                     started = True
                     yield ("delta", value)
@@ -379,7 +396,7 @@ def stream_reply(history, user_message, attachments=(), mode="service", web_sear
                     reply = value
             if web_search and not search:
                 reply.notice = WEB_SEARCH_UNAVAILABLE
-            yield ("done", _finish(reply, user_message, mode))
+            yield ("done", _finish(reply, user_message, mode, think_harder))
             return
         except Exception as exc:
             if search and _is_quota_error(exc):
@@ -492,9 +509,11 @@ def _busy_pause(retry_after):
     return pause
 
 
-def _gemini_models():
+def _gemini_models(think=False):
     cfg = current_app.config
     models = [cfg["GEMINI_MODEL"]]
+    if think and cfg.get("GEMINI_THINK_HARDER_MODEL"):
+        models.insert(0, cfg["GEMINI_THINK_HARDER_MODEL"])   # the stronger model first
     # Comma separated: when one model is busy ("503 high demand"), the next is tried.
     # Different model families have separate capacity, so one is usually free.
     for name in (cfg.get("GEMINI_FALLBACK_MODEL") or "").split(","):
@@ -505,7 +524,7 @@ def _gemini_models():
 
 
 def _gemini_config(system, web_search, json_output=False, lookups=False, allow_calls=True,
-                   mode="service"):
+                   mode="service", think=False):
     from google.genai import types
     extra = {}
     tools = [types.Tool(google_search=types.GoogleSearch())] if web_search else []
@@ -514,7 +533,8 @@ def _gemini_config(system, web_search, json_output=False, lookups=False, allow_c
         if not allow_calls:   # last round: answer with what was found, no more lookups
             extra["tool_config"] = types.ToolConfig(
                 function_calling_config=types.FunctionCallingConfig(mode="NONE"))
-    level = current_app.config.get("GEMINI_THINKING")
+    cfg = current_app.config
+    level = (cfg.get("GEMINI_THINK_HARDER_LEVEL") if think else None) or cfg.get("GEMINI_THINKING")
     if level:
         extra["thinking_config"] = types.ThinkingConfig(thinking_level=level)
     if json_output:
@@ -597,7 +617,7 @@ def _lookup_responses(calls, used, mode="service", cache=None, full_access=False
 
 
 def _gemini_stream(history, user_turn, attachments, system, web_search, mode, user_message,
-                   lookups=False, full_access=False):
+                   lookups=False, full_access=False, think=False):
     """Yield ("delta", text)... then ("reply", AIReply). Tries the fallback model if the
     main one is overloaded (if it breaks off mid-answer, ("reset", None) comes first).
 
@@ -609,7 +629,7 @@ def _gemini_stream(history, user_turn, attachments, system, web_search, mode, us
     contents = _gemini_contents(history, user_turn, attachments)
     # Every model once; if all are busy, a short pause and every model once more
     # (Gemini's "high demand" spikes usually pass within seconds).
-    chain = _gemini_models()
+    chain = _gemini_models(think)
     models = chain * 2
     cache = {}   # lookup results, reused if asked for again (any round or model)
     retry_after = 0.0   # longest "retry in N s" Gemini gave on the first pass
@@ -622,7 +642,8 @@ def _gemini_stream(history, user_turn, attachments, system, web_search, mode, us
             nudged = checked = False
             for round_no in range(MAX_LOOKUP_ROUNDS + 2):
                 config = _gemini_config(system, web_search, lookups=lookups,
-                                        allow_calls=round_no < MAX_LOOKUP_ROUNDS, mode=mode)
+                                        allow_calls=round_no < MAX_LOOKUP_ROUNDS, mode=mode,
+                                        think=think)
                 calls, model_parts = [], []
                 for chunk in _get_gemini_client().models.generate_content_stream(
                         model=model, contents=convo, config=config):
@@ -805,7 +826,8 @@ def _claude_content(text, parts):
 CLAUDE_WEB_SEARCH = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
 
 
-def _claude_reply(history, user_turn, attachments=(), system=SERVICE_PROMPT, web_search=False):
+def _claude_reply(history, user_turn, attachments=(), system=SERVICE_PROMPT, web_search=False,
+                  think=False):   # think: Gemini only; Claude's default model already reasons
     messages = [{"role": m["role"], "content": _claude_content(m["content"], m.get("attachments"))}
                 for m in history]
     messages.append({"role": "user", "content": _claude_content(user_turn, attachments)})
@@ -902,10 +924,11 @@ def _gemini_contents(history, user_turn, attachments=()):
     return contents
 
 
-def _gemini_reply(history, user_turn, attachments=(), system=SERVICE_PROMPT, web_search=False):
+def _gemini_reply(history, user_turn, attachments=(), system=SERVICE_PROMPT, web_search=False,
+                  think=False):
     contents = _gemini_contents(history, user_turn, attachments)
-    config = _gemini_config(system, web_search, json_output=True)
-    models = _gemini_models()
+    config = _gemini_config(system, web_search, json_output=True, think=think)
+    models = _gemini_models(think)
     for i, model in enumerate(models):
         try:
             response = _get_gemini_client().models.generate_content(

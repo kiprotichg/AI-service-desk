@@ -135,6 +135,20 @@ async function download(path, token, fallbackName) {
   saveBlob(await res.blob(), (encoded && decodeURIComponent(encoded)) || plain || fallbackName);
 }
 
+/** The per-message switches, as the server reads them. */
+const toolFields = ({ webSearch = false, thinkHarder = false } = {}) =>
+  ({ web_search: Boolean(webSearch), think_harder: Boolean(thinkHarder) });
+
+/** A message with files, as a form. */
+function formWith(content, mode, tools, files) {
+  const body = new FormData();
+  body.append("content", content);
+  body.append("mode", mode);
+  Object.entries(toolFields(tools)).forEach(([k, v]) => body.append(k, v ? "true" : "false"));
+  files.forEach((f) => body.append("files", f, f.name));
+  return body;
+}
+
 export const api = {
   health: () => request("/health"),
   config: () => request("/config"),   // help desk contact, email set up, login required
@@ -186,14 +200,11 @@ export const api = {
   unshareConversation: (id, token) =>
     request(`/conversations/${id}/share`, { method: "DELETE", headers: asCustomer(token) }),
   getShared: (shareId) => request(`/conversations/shared/${encodeURIComponent(shareId)}`),
-  sendMessage: (id, token, content, files = [], mode = "service", webSearch = false) => {
-    let body = { content, mode, web_search: webSearch };
+  /** tools: { webSearch, thinkHarder } switched on for this message. */
+  sendMessage: (id, token, content, files = [], mode = "service", tools = {}) => {
+    let body = { content, mode, ...toolFields(tools) };
     if (files.length) {
-      body = new FormData();
-      body.append("content", content);
-      body.append("mode", mode);
-      body.append("web_search", webSearch ? "true" : "false");
-      files.forEach((f) => body.append("files", f, f.name));
+      body = formWith(content, mode, tools, files);
     }
     return request(`/conversations/${id}/messages`,
       { method: "POST", body, headers: asCustomer(token) });
@@ -203,19 +214,15 @@ export const api = {
    * {type: "start", user_message}, {type: "delta", text} and {type: "reset"}; the
    * promise resolves with the final {type: "done", reply, conversation, ticket, ...}.
    */
-  sendMessageStream: async (id, token, content, files = [], mode = "service", webSearch = false,
+  sendMessageStream: async (id, token, content, files = [], mode = "service", tools = {},
     onEvent = () => {}) => {
     const headers = asCustomer(token);
     let body;
     if (files.length) {
-      body = new FormData();
-      body.append("content", content);
-      body.append("mode", mode);
-      body.append("web_search", webSearch ? "true" : "false");
-      files.forEach((f) => body.append("files", f, f.name));
+      body = formWith(content, mode, tools, files);
     } else {
       headers["Content-Type"] = "application/json";
-      body = JSON.stringify({ content, mode, web_search: webSearch });
+      body = JSON.stringify({ content, mode, ...toolFields(tools) });
     }
     const res = await fetch(`${BASE}/conversations/${id}/messages?stream=1`,
       { method: "POST", headers, body });
@@ -246,13 +253,13 @@ export const api = {
     return final;
   },
   /** Replace the latest assistant reply with a new answer. */
-  regenerate: (id, token, messageId, mode, webSearch = false) =>
+  regenerate: (id, token, messageId, mode, tools = {}) =>
     request(`/conversations/${id}/messages/${messageId}/regenerate`,
-      { method: "POST", body: { mode, web_search: webSearch }, headers: asCustomer(token) }),
+      { method: "POST", body: { mode, ...toolFields(tools) }, headers: asCustomer(token) }),
   /** Change one of your messages; the replies after it are replaced by a new answer. */
-  editMessage: (id, token, messageId, content, mode, webSearch = false) =>
+  editMessage: (id, token, messageId, content, mode, tools = {}) =>
     request(`/conversations/${id}/messages/${messageId}`,
-      { method: "PATCH", body: { content, mode, web_search: webSearch }, headers: asCustomer(token) }),
+      { method: "PATCH", body: { content, mode, ...toolFields(tools) }, headers: asCustomer(token) }),
 
   // projects (folders of chats; need an account)
   listProjects: () => userRequest("/projects"),
