@@ -9,6 +9,7 @@ import Sidebar from "./components/Sidebar.jsx";
 import ChatView from "./components/ChatView.jsx";
 import TicketsPanel from "./components/TicketsPanel.jsx";
 import AnalyticsPanel from "./components/AnalyticsPanel.jsx";
+import ArticlesPanel from "./components/ArticlesPanel.jsx";
 import LoginForm from "./components/LoginForm.jsx";
 import ModeSwitch from "./components/ModeSwitch.jsx";
 import ProfileMenu from "./components/ProfileMenu.jsx";
@@ -432,9 +433,9 @@ export default function App() {
     if (view !== "chat") setView("chat");
   }
 
-  const title = { tickets: "Tickets", analytics: "Analytics", library: "Library",
+  const title = { tickets: "Tickets", analytics: "Analytics", articles: "Help articles", library: "Library",
                   plugins: "Plugins", scheduled: "Scheduled", maps: "Maps" }[view];
-  const agentView = view === "tickets" || view === "analytics";
+  const agentView = ["tickets", "analytics", "articles"].includes(view);
   // Library, Plugins and Scheduled need an account; signing out sends you back to the chat.
   const accountPage = ["library", "plugins", "scheduled"].includes(view);
   const page = accountPage && !user ? "chat" : view;
@@ -445,6 +446,16 @@ export default function App() {
   // account has access. The shared agent login still works where there are no accounts.
   const staff = Boolean(agent || user?.agent_access);
   const showAgentForm = !agent && (!staff || agentFormOpen);
+
+  // New tickets badge in the sidebar, for people who work tickets: checked every minute.
+  const [ticketCounts, setTicketCounts] = useState(null);
+  useEffect(() => {
+    if (!staff) { setTicketCounts(null); return undefined; }
+    const check = () => { if (!document.hidden) api.ticketCounts().then(setTicketCounts).catch(() => {}); };
+    check();
+    const timer = setInterval(check, 60000);
+    return () => clearInterval(timer);
+  }, [staff]);
   const helpdesk = config?.helpdesk ?? null;
   const displayName = user?.name || settings.name || agent?.username;
 
@@ -473,6 +484,7 @@ export default function App() {
         onNewProject={newProject} showAgentTools={showAgentTools}
         onSearch={() => setSearchOpen(true)} onOpenPage={openPage} signedIn={Boolean(user)}
         pinnedPages={settings.sidebar} onCustomize={() => setCustomizeOpen(true)}
+        ticketCounts={staff ? ticketCounts : null}
       />
       {sidebarOpen && <div className="backdrop" onClick={toggleSidebar} aria-hidden="true" />}
 
@@ -566,8 +578,9 @@ export default function App() {
               <LoginForm onLogin={handleLogin}
                 onClose={() => { setAgentFormOpen(false); setView("chat"); }} />
             )}
-            {agentView && !showAgentForm && view === "tickets" && <TicketsPanel />}
+            {agentView && !showAgentForm && view === "tickets" && <TicketsPanel onCountsChanged={setTicketCounts} />}
             {agentView && !showAgentForm && view === "analytics" && <AnalyticsPanel />}
+            {agentView && !showAgentForm && view === "articles" && <ArticlesPanel />}
           </div>
         )}
       </div>

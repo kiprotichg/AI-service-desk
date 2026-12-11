@@ -258,6 +258,27 @@ export default function ChatView({ chat, aiMode, chatMode, customerName, greetNa
   const escalated = ticket || conv?.status === "escalated";
   const empty = !loading && messages.length === 0;
 
+  // Passed to a person: check now and then for their reply, so it shows up by itself.
+  const watchForAgent = Boolean(escalated && conv?.id && conv?.token && !closed);
+  const sendingRef = useRef(sending);
+  sendingRef.current = sending;
+  useEffect(() => {
+    if (!watchForAgent) return undefined;
+    const check = () => {
+      if (sendingRef.current || document.hidden) return;
+      api.getConversation(conv.id, conv.token).then((c) => {
+        if (!mounted.current || sendingRef.current) return;
+        setMessages((m) => {
+          const last = Math.max(0, ...m.filter((x) => typeof x.id === "number").map((x) => x.id));
+          const fresh = c.messages.filter((x) => x.id > last);
+          return fresh.length ? [...m, ...fresh] : m;
+        });
+      }).catch(() => {});
+    };
+    const timer = setInterval(check, 20000);
+    return () => clearInterval(timer);
+  }, [watchForAgent, conv?.id, conv?.token]);
+
   function pickProject(id) {
     if (conv?.id) onPatchChat?.(conv, { project_id: id });
     else setPendingProject(id);

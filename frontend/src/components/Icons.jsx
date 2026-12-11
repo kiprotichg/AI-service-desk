@@ -260,3 +260,24 @@ export const ThinkIcon = (p) => (
     <path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2V16h5v-.2c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3Z" />
   </svg>
 );
+export const ArrowLeftIcon = (p) => (
+  <svg {...base} {...p}><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
+);
+export const BookIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14Z" />
+    <path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5" />
+  </svg>
+);
+export const ThumbUpIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3Z" />
+    <path d="M7 10l4-7a2 2 0 0 1 3 1.7V9h5.3a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 17.9 21H7" />
+  </svg>
+);
+export const ThumbDownIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M17 14V3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-3Z" />
+    <path d="M17 14l-4 7a2 2 0 0 1-3-1.7V15H4.7a2 2 0 0 1-2-2.3l1.4-8A2 2 0 0 1 6.1 3H17" />
+  </svg>
+);

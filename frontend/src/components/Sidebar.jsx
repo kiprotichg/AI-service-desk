@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  ChartIcon, ChevronDownIcon, ChevronRightIcon, DotsIcon, FolderIcon, MoreIcon, NewChatIcon,
+  BookIcon, ChartIcon, ChevronDownIcon, ChevronRightIcon, DotsIcon, FolderIcon, MoreIcon, NewChatIcon,
   PinIcon, PlusIcon, SidebarIcon, SlidersIcon, TicketIcon,
 } from "./Icons.jsx";
 import { pagesFor } from "../lib/sidebarPages.js";
@@ -81,7 +81,7 @@ function ChatRow({ chat, active, onSelect, menuItems }) {
 export default function Sidebar({
   open, onToggle, chats, projects, activeId, view, onNewChat, onSelectChat, onOpenView,
   chatMenuItems, projectMenuItems, onNewProject, showAgentTools = false,
-  onSearch, onOpenPage, signedIn = false, pinnedPages = {}, onCustomize,
+  onSearch, onOpenPage, signedIn = false, pinnedPages = {}, onCustomize, ticketCounts = null,
 }) {
   const pages = pagesFor(signedIn);
   const openPage = (key) => (key === "search" ? onSearch() : onOpenPage(key));
@@ -176,10 +176,21 @@ export default function Sidebar({
         <button className={`nav-item ${view === "tickets" ? "active" : ""}`}
           onClick={() => onOpenView("tickets")}>
           <TicketIcon width={18} height={18} /> Tickets
+          {ticketCounts?.open > 0 && (
+            <span className={`nav-badge ${ticketCounts.late ? "late" : ""}`}
+              title={`${ticketCounts.open} new ticket${ticketCounts.open === 1 ? "" : "s"}`
+                + (ticketCounts.late ? `, ${ticketCounts.late} late` : "")}>
+              {ticketCounts.open}
+            </span>
+          )}
         </button>
         <button className={`nav-item ${view === "analytics" ? "active" : ""}`}
           onClick={() => onOpenView("analytics")}>
           <ChartIcon width={18} height={18} /> Analytics
+        </button>
+        <button className={`nav-item ${view === "articles" ? "active" : ""}`}
+          onClick={() => onOpenView("articles")}>
+          <BookIcon width={18} height={18} /> Help articles
         </button>
       </div>
       )}

@@ -10,7 +10,7 @@ from ..auth import (agent_required, current_user, has_conversation_access, has_s
                     issue_conversation_token, unauthorized)
 from ..extensions import db
 from ..models import Conversation, Message, Project, Ticket, User, utcnow
-from ..services import ai_service, attachments, documents, erp_tools, plugins
+from ..services import ai_service, attachments, documents, erp_tools, plugins, ticket_alerts
 
 bp = Blueprint("chat", __name__, url_prefix="/api/conversations")
 
@@ -182,6 +182,8 @@ def _store_answer(conv, user_msg, ai, mode, doc_format=None):
             priority="high" if ai.sentiment == "negative" else "medium",
         )
         db.session.add(ticket)
+        db.session.flush()   # gives the ticket its number for the alert
+        ticket_alerts.new_ticket(ticket, conv)
     if ai.escalate:
         conv.status = "escalated"
     if ticket is not None and mode == "service" and (ticket.module or "service") == "service":
@@ -345,6 +347,9 @@ def edit_message(conv_id, message_id):
         return _error("Type a message")
 
     later = [m for m in msgs if m.id > target.id]
+    if any(m.role == "agent" for m in later):
+        return _error("A support agent has replied since this message, so it can't be "
+                      "changed. Send a new message instead.", 409)
     removed_files = [a for m in later for a in m.attachments]
     for m in later:
         conv.messages.remove(m)
@@ -358,6 +363,23 @@ def edit_message(conv_id, message_id):
     attachments.delete_files(removed_files)  # only after the rows are gone
     return jsonify(_reply_body(conv, ai, bot_msg, ticket, user_message=target.to_dict(),
                                removed_ids=[m.id for m in later])), 200
+
+
+@bp.put("/<int:conv_id>/messages/<int:message_id>/rating")
+def rate_message(conv_id, message_id):
+    """Thumbs up / down on a reply (the AI's or a support agent's). null clears it."""
+    conv, err = _open_chat(conv_id)
+    if err:
+        return err
+    msg = db.session.get(Message, message_id)
+    if msg is None or msg.conversation_id != conv.id or msg.role == "user":
+        return _error("Message not found", 404)
+    rating = (request.get_json(silent=True) or {}).get("rating")
+    if rating not in ("up", "down", None):
+        return _error('rating must be "up", "down" or null')
+    msg.rating = rating
+    db.session.commit()
+    return jsonify(msg.to_dict())
 
 
 @bp.get("/<int:conv_id>/messages/<int:message_id>/export")

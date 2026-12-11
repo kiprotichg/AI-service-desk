@@ -69,6 +69,21 @@ def has_staff_access():
     return user is not None and user.has_agent_access
 
 
+def current_staff():
+    """Who is using the Agent tools: {"key", "name", "email"}, or None.
+
+    A signed-in user with access is themself ("user:<id>"); otherwise the shared agent
+    login ("agent:<id>"). Used to assign tickets and sign replies and notes.
+    """
+    user = current_user()
+    if user is not None and user.has_agent_access:
+        return {"key": f"user:{user.id}", "name": user.name, "email": user.email}
+    agent = current_agent()
+    if agent is not None:
+        return {"key": f"agent:{agent.id}", "name": agent.username, "email": agent.email or ""}
+    return None
+
+
 def super_admin_required(view):
     """Only a signed-in super admin (SUPER_ADMIN_EMAILS, email confirmed)."""
     @wraps(view)

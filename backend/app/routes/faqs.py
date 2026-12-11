@@ -38,6 +38,29 @@ def create_faq():
     return jsonify(faq.to_dict()), 201
 
 
+@bp.patch("/<int:faq_id>")
+@agent_required
+def update_faq(faq_id):
+    """Fix an article: the AI uses the new text from the next question on."""
+    faq = db.get_or_404(FAQ, faq_id)
+    data = request.get_json(silent=True) or {}
+    for field, limit in (("question", 300), ("answer", None), ("keywords", 300)):
+        if field in data:
+            value = data[field]
+            if not isinstance(value, str):
+                return jsonify({"error": f"{field} must be text"}), 400
+            value = value.strip()
+            if field != "keywords" and not value:
+                return jsonify({"error": f"{field} can't be empty"}), 400
+            setattr(faq, field, value[:limit] if limit else value)
+    if "module" in data:
+        if data["module"] not in KB_MODULES:
+            return jsonify({"error": f"module must be one of {list(KB_MODULES)}"}), 400
+        faq.module = data["module"]
+    db.session.commit()
+    return jsonify(faq.to_dict())
+
+
 @bp.delete("/<int:faq_id>")
 @agent_required
 def delete_faq(faq_id):

@@ -4,8 +4,8 @@ import { FORMAT_LABELS, hasTable } from "../lib/formats.js";
 import Attachment from "./Attachment.jsx";
 import Menu from "./Menu.jsx";
 import { usePlugin } from "../lib/plugins.js";
-import { CheckIcon, CopyIcon, DownloadIcon, EditIcon, FileIcon, RegenerateIcon, SparkIcon, StopIcon,
-  VolumeIcon } from "./Icons.jsx";
+import { CheckIcon, CopyIcon, DownloadIcon, EditIcon, FileIcon, HeadsetIcon, RegenerateIcon, SparkIcon,
+  StopIcon, ThumbDownIcon, ThumbUpIcon, VolumeIcon } from "./Icons.jsx";
 import { readAloud, ttsSupported, useSpeakingId } from "../lib/speech.js";
 
 /** Speaker button: read this answer aloud through the computer's speakers; click again to stop. */
@@ -19,6 +19,40 @@ function ReadAloudButton({ id, text }) {
       aria-pressed={speaking}>
       {speaking ? <StopIcon width={16} height={16} /> : <VolumeIcon width={16} height={16} />}
     </button>
+  );
+}
+
+/** Thumbs up / down on a reply. Click the chosen one again to take it back. */
+function RateButtons({ convId, token, message }) {
+  const [rating, setRating] = useState(message.rating || null);
+  const [thanks, setThanks] = useState(false);
+  useEffect(() => setRating(message.rating || null), [message.rating]);
+
+  async function rate(value) {
+    const next = rating === value ? null : value;
+    const before = rating;
+    setRating(next);
+    try {
+      await api.rateMessage(convId, token, message.id, next);
+      setThanks(Boolean(next));
+      if (next) setTimeout(() => setThanks(false), 2500);
+    } catch {
+      setRating(before);
+    }
+  }
+
+  return (
+    <>
+      <button className={`icon-btn small ${rating === "up" ? "rated" : ""}`} onClick={() => rate("up")}
+        title="Helpful" aria-label="Helpful" aria-pressed={rating === "up"}>
+        <ThumbUpIcon width={16} height={16} />
+      </button>
+      <button className={`icon-btn small ${rating === "down" ? "rated" : ""}`} onClick={() => rate("down")}
+        title="Not helpful" aria-label="Not helpful" aria-pressed={rating === "down"}>
+        <ThumbDownIcon width={16} height={16} />
+      </button>
+      {thanks && <span className="rate-thanks" role="status">Thanks for the feedback</span>}
+    </>
   );
 }
 
@@ -194,6 +228,23 @@ export default function Message({ message, token, convId, busy, isLast, hasLater
     );
   }
 
+  if (role === "agent") {
+    // A person from the support team answered (from Tickets).
+    return (
+      <div className="msg msg-assistant msg-agent">
+        <div className="avatar agent-avatar" aria-hidden="true"><HeadsetIcon width={16} height={16} /></div>
+        <div className="assistant-body">
+          <div className="agent-name">{message.author || "Support team"} <span>· Support team</span></div>
+          <div className="assistant-text">{content}</div>
+          <div className="msg-actions">
+            <CopyButton text={content} label="Copy reply" />
+            {saved && token && <RateButtons convId={convId} token={token} message={message} />}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (message.streaming) {
     // Being written right now: the words so far (typing dots until the first ones).
     return (
@@ -227,6 +278,7 @@ export default function Message({ message, token, convId, busy, isLast, hasLater
         <div className="msg-actions">
           <CopyButton text={content} label="Copy reply" />
           <ReadAloudButton id={id} text={content} />
+          {saved && token && <RateButtons convId={convId} token={token} message={message} />}
           {saved && documentsOn && <DownloadButton convId={convId} messageId={id} token={token} content={content} />}
           {isLast && saved && (
             <button className="icon-btn small" onClick={() => onRegenerate(id)} disabled={busy}

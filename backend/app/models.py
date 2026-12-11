@@ -228,8 +228,10 @@ class Message(db.Model):
     __table_args__ = {"sqlite_autoincrement": True}
     id = db.Column(db.Integer, primary_key=True)
     conversation_id = db.Column(db.Integer, db.ForeignKey("conversation.id"), nullable=False)
-    role = db.Column(db.String(20), nullable=False)  # user | assistant
+    role = db.Column(db.String(20), nullable=False)  # user | assistant | agent (a person)
     content = db.Column(db.Text, nullable=False)
+    author = db.Column(db.String(120))     # agent replies: the support agent's name
+    rating = db.Column(db.String(4))       # the customer's "up" / "down" on a reply
     intent = db.Column(db.String(40))
     sentiment = db.Column(db.String(20))
     # Follow-up questions offered under an assistant reply, stored as a JSON list.
@@ -277,6 +279,8 @@ class Message(db.Model):
             "attachments": [a.to_dict() for a in self.attachments],
             "suggestions": self.suggestions if self.role == "assistant" else [],
             "sources": self.sources if self.role == "assistant" else [],
+            "author": self.author if self.role == "agent" else None,
+            "rating": self.rating if self.role != "user" else None,
         }
 
 
@@ -318,8 +322,18 @@ class Ticket(db.Model):
     serial_number = db.Column(db.String(100))
     customer_site = db.Column(db.String(200))
     created_at = db.Column(db.DateTime(timezone=True), default=utcnow)
+    # Who is working on it: "user:<id>" or "agent:<id>" (see auth.current_staff), and
+    # their name as it was when assigned.
+    assignee_key = db.Column(db.String(40), index=True)
+    assignee_name = db.Column(db.String(120))
+    first_response_at = db.Column(db.DateTime(timezone=True))   # first agent reply
+    resolved_at = db.Column(db.DateTime(timezone=True))
+    notes = db.relationship("TicketNote", backref="ticket", order_by="TicketNote.id",
+                            cascade="all, delete-orphan")
 
     def to_dict(self):
+        from .services import sla
+        conv = db.session.get(Conversation, self.conversation_id) if self.conversation_id else None
         return {
             "id": self.id,
             "conversation_id": self.conversation_id,
@@ -328,10 +342,30 @@ class Ticket(db.Model):
             "module": self.module or "service",
             "serial_number": self.serial_number or "",
             "customer_site": self.customer_site or "",
+            "customer_name": conv.customer_name if conv else "",
             "priority": self.priority,
             "status": self.status,
             "created_at": self.created_at.isoformat(),
+            "assignee": ({"key": self.assignee_key, "name": self.assignee_name}
+                         if self.assignee_key else None),
+            "first_response_at": sla.iso(self.first_response_at),
+            "resolved_at": sla.iso(self.resolved_at),
+            "sla": sla.status(self),
         }
+
+
+class TicketNote(db.Model):
+    """A private note on a ticket: only agents see it, never the customer or the AI."""
+    id = db.Column(db.Integer, primary_key=True)
+    ticket_id = db.Column(db.Integer, db.ForeignKey("ticket.id"), nullable=False, index=True)
+    author = db.Column(db.String(120), nullable=False)
+    author_key = db.Column(db.String(40))
+    body = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utcnow)
+
+    def to_dict(self):
+        return {"id": self.id, "author": self.author, "author_key": self.author_key,
+                "body": self.body, "created_at": self.created_at.isoformat()}
 
 
 class FAQ(db.Model):

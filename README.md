@@ -373,6 +373,47 @@ in the browser).
   location), distances, and **Directions** (opens Google Maps). Searches go from the browser to
   OpenStreetMap's free search service; no key needed.
 
+## Agent tools: Tickets, Analytics and Help articles
+
+Under **Agent tools** in the sidebar (admins, super admins, people a super admin gave
+access to, or the shared agent login):
+
+- **Tickets**: quick views (Not resolved, Mine, Unassigned, Late, All), search (subject,
+  customer, serial, site or #number), filters (status, module, priority, assignee, dates)
+  and **Export to Excel** of what's shown. A badge on Tickets counts new (open) tickets and
+  turns red when one is late; it refreshes every minute.
+- **Ticket page** (click a subject): the customer's whole chat, status, priority,
+  **Assigned to** (or Assign to me), equipment serial and site, first-reply and resolved
+  times, and private **Internal notes**.
+  - **Reply**: appears in the customer's chat signed with your name (an open chat picks it
+    up within 20 seconds), and they're emailed if they have an account. The first reply
+    moves the ticket to In progress and assigns it to you if nobody had it. The AI sees
+    agent replies as part of the chat, and a customer can't edit a message away once an
+    agent has answered after it.
+  - **Draft with AI** writes a reply from the chat, the help articles, the notes and (for
+    approved accounts) ERP data. Nothing is sent until you press Send.
+  - **Turn into help article** saves the answer so the AI can give it next time.
+- **SLA timers**: each ticket must be resolved within `SLA_HOURS_HIGH` (default 4),
+  `SLA_HOURS_MEDIUM` (24) or `SLA_HOURS_LOW` (72) hours. Amber in the last quarter, red when
+  late; resolved tickets show Met or Missed target.
+- **Alerts**: a new high-priority ticket emails `TICKET_ALERT_EMAILS` (comma separated;
+  empty = the admins and super admins). Set `APP_URL` (e.g. `http://102.210.149.128:8000`)
+  to put a link in these emails and in reply emails to customers.
+- **Ratings**: customers give thumbs up or down on AI and agent replies.
+- **Analytics** adds average first reply, average time to resolve, resolved on time,
+  satisfaction (overall, AI and agents), tickets opened per day for 30 days, and
+  **Questions the AI couldn't answer** (what opened a ticket, and answers rated not
+  helpful), each with **Write article**.
+- **Help articles**: the Service and Sales articles the AI answers from. Search, add, edit
+  and delete; changes apply from the next question.
+
+API (agent sign-in): `GET /api/tickets?status=&module=&priority=&assignee=me|unassigned|<key>&q=&from=&to=&format=xlsx`,
+`GET /api/tickets/<id>`, `PATCH /api/tickets/<id>` (status, priority, assignee, serial_number,
+customer_site), `POST /api/tickets/<id>/reply`, `POST /api/tickets/<id>/draft`,
+`POST|DELETE /api/tickets/<id>/notes[/<note_id>]`, `GET /api/tickets/staff`,
+`GET /api/tickets/counts`, `PATCH /api/faqs/<id>`. Customers rate with
+`PUT /api/conversations/<id>/messages/<message_id>/rating` (`{"rating": "up"|"down"|null}`).
+
 ## Recent chats
 
 Customers have no accounts, so the Recent list is kept in **this browser**

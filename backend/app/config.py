@@ -74,6 +74,15 @@ class Config:
     # Super admins (comma-separated emails): admins who can also grant and remove other
     # people's access to the Agent tools from Settings > Agent access in the app.
     SUPER_ADMIN_EMAILS = os.getenv("SUPER_ADMIN_EMAILS", "")
+    # Tickets: hours each priority may stay unresolved (the SLA timers on Tickets).
+    SLA_HOURS_HIGH = os.getenv("SLA_HOURS_HIGH", "4")
+    SLA_HOURS_MEDIUM = os.getenv("SLA_HOURS_MEDIUM", "24")
+    SLA_HOURS_LOW = os.getenv("SLA_HOURS_LOW", "72")
+    # Who is emailed when a high-priority ticket opens (comma separated). Empty: the
+    # admins and super admins.
+    TICKET_ALERT_EMAILS = os.getenv("TICKET_ALERT_EMAILS", "")
+    # The app's address, for links in emails (e.g. http://102.210.149.128:8000).
+    APP_URL = os.getenv("APP_URL", "")
     # Only users whose email is at one of these domains get ERP lookups in chat
     # (comma separated, e.g. "idealdynamics.co.ke"). Empty = nobody.
     ERP_ALLOWED_EMAIL_DOMAINS = os.getenv("ERP_ALLOWED_EMAIL_DOMAINS", "")

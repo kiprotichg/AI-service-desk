@@ -179,6 +179,11 @@ def build_history(messages, budget=AI_ATTACHMENT_BUDGET):
     turns = []
     for m in reversed(messages):
         parts, budget = load_parts(m.attachments if m.role == "user" else [], budget)
+        if m.role == "agent":   # a person from support answered in the chat
+            turns.append({"role": "assistant", "attachments": parts, "content":
+                          f"(Reply from {m.author or 'a support agent'}, human support agent)\n"
+                          f"{m.content}"})
+            continue
         turns.append({"role": m.role, "content": m.content, "attachments": parts})
     turns.reverse()
     return turns

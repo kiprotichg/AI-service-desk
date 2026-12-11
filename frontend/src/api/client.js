@@ -112,6 +112,11 @@ async function userRequest(path, options = {}) {
 
 const asCustomer = (token) => ({ "X-Conversation-Token": token });
 
+const ticketQuery = (filters) => {
+  const q = new URLSearchParams(Object.entries(filters).filter(([, v]) => v));
+  return q.toString() ? `?${q}` : "";
+};
+
 /** Save a blob as a file in the browser's Downloads. */
 function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -311,8 +316,31 @@ export const api = {
   /** Super admins only: new agent password with the emailed code. */
   agentResetPassword: (code, password) =>
     userRequest("/auth/reset-password", { method: "POST", body: { code, password } }),
-  listTickets: (status) => agentRequest(`/tickets${status ? `?status=${status}` : ""}`),
+  /** filters: { status, module, priority, assignee, q, from, to } (empty ones left out). */
+  listTickets: (filters = {}) => agentRequest(`/tickets${ticketQuery(filters)}`),
+  exportTickets: async (filters = {}) => {
+    const res = await agentRequest(`/tickets${ticketQuery({ ...filters, format: "xlsx" })}`, { raw: true });
+    const name = /filename="?([^";]+)/.exec(res.headers.get("Content-Disposition") || "")?.[1];
+    saveBlob(await res.blob(), name || "tickets.xlsx");
+  },
+  getTicket: (id) => agentRequest(`/tickets/${id}`),
   updateTicket: (id, changes) =>
     agentRequest(`/tickets/${id}`, { method: "PATCH", body: changes }),
+  ticketStaff: () => agentRequest("/tickets/staff"),
+  ticketCounts: () => agentRequest("/tickets/counts"),
+  replyToTicket: (id, text) => agentRequest(`/tickets/${id}/reply`, { method: "POST", body: { text } }),
+  draftTicketReply: (id) => agentRequest(`/tickets/${id}/draft`, { method: "POST" }),
+  addTicketNote: (id, text) => agentRequest(`/tickets/${id}/notes`, { method: "POST", body: { text } }),
+  deleteTicketNote: (id, noteId) =>
+    agentRequest(`/tickets/${id}/notes/${noteId}`, { method: "DELETE" }),
   analytics: () => agentRequest("/analytics"),
+  // help articles (the knowledge base the Service and Sales modes answer from)
+  listArticles: (module) => request(`/faqs${module ? `?module=${module}` : ""}`),
+  createArticle: (article) => agentRequest("/faqs", { method: "POST", body: article }),
+  updateArticle: (id, changes) => agentRequest(`/faqs/${id}`, { method: "PATCH", body: changes }),
+  deleteArticle: (id) => agentRequest(`/faqs/${id}`, { method: "DELETE" }),
+  /** Thumbs up / down on a reply; rating null clears it. */
+  rateMessage: (convId, token, messageId, rating) =>
+    request(`/conversations/${convId}/messages/${messageId}/rating`,
+      { method: "PUT", body: { rating }, headers: asCustomer(token) }),
 };
