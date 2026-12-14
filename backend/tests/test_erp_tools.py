@@ -660,7 +660,8 @@ def test_billing_and_roster_are_service_only(app):
     with app.app_context():
         text = erp_tools.instructions(mode="service")
     assert "contract_billing" in text and "contract_profitability" in text
-    assert "can't be worked out" not in text and "isn't a decline" in text
+    assert "time sheets don't record the" not in text and "isn't a decline" in text
+    assert "profit_available is false" in text
     assert "Today is 20" in text
 
 
@@ -870,7 +871,9 @@ def _profit_rows():
                 "invoice_period": 4, "annual_amount": 0, "status": 1,
                 "starting_date": _dt.datetime(2025, 1, 1), "expiration_date": _dt.datetime(1753, 1, 1),
                 "next_invoice_date": None}]
-    return [revenue, costs, headers]
+    coverage = [{"lines": 900, "with_contract": 120, "contracts": 2}]
+    on_sheets = [{"contract_no": "SC00132", "lines": 100}, {"contract_no": "SC00500", "lines": 20}]
+    return [revenue, costs, headers, coverage, on_sheets]
 
 
 def test_profitability_is_admins_only(app, fake_query):
@@ -888,7 +891,9 @@ def test_profitability_compares_months_and_flags_declines(app, fake_query):
     finally:
         erp_tools.FULL_ACCESS.reset(token)
     assert r["months"] == ["2026-06", "2026-07"] and r["period"] == "2026-06-01 to 2026-07-31"
-    rev_sql, cost_sql, head_sql = (c[0] for c in fake_query.calls)
+    rev_sql, cost_sql, head_sql, cov_sql, _ = (c[0] for c in fake_query.calls)
+    assert "[Contract Invoice Period]" in rev_sql and "with_contract" in cov_sql
+    assert r["profit_available"] is True and r["time_sheets"]["lines_with_a_contract_number"] == 120
     assert "YEAR(s.[Posting Date]) = 2026 AND MONTH(s.[Posting Date]) = 6" in rev_sql
     assert "$Payroll Transaction Ledger]" in cost_sql and "$Time Sheet Detail]" in cost_sql
     assert "x.y = 2026 AND x.m = 7" in cost_sql and "$Service Contract Header]" in head_sql
@@ -934,3 +939,32 @@ def test_billing_comparison_carries_billing_cycles(app, fake_query):
     assert r["contracts_by_amount"][0]["billed"] == "quarterly"
     assert r["contracts_by_amount"][0]["next_invoice_date"] == "2026-09-30"
     assert r["billing_cycles"] == {"SC00132": "quarterly"} and "isn't a drop" in r["billing_note"]
+
+
+def test_profitability_without_linked_costs_says_so_and_flags_no_declines(app, fake_query):
+    """What happened on the live data: no time-sheet costs, invoices in June only."""
+    import datetime as _dt
+    revenue = [{"contract_no": "SC00132", "rev_0": decimal.Decimal("668345.49"), "rev_1": 0,
+                "covers_first": "01/06/26..31/08/26", "covers_last": "01/06/26..31/08/26"},
+               {"contract_no": "SC00083", "rev_0": decimal.Decimal("7916.67"), "rev_1": decimal.Decimal("7916.67"),
+                "covers_first": None, "covers_last": None}]
+    headers = [{"contract_no": n, "customer_no": "C", "customer_name": "X", "invoice_period": 0,
+                "annual_amount": 0, "status": 1, "starting_date": _dt.datetime(2025, 1, 1),
+                "expiration_date": _dt.datetime(1753, 1, 1), "next_invoice_date": None}
+               for n in ("SC00132", "SC00083")]
+    fake_query.queue += [revenue, [], headers, [{"lines": 5000, "with_contract": 0, "contracts": 0}], []]
+    token = erp_tools.FULL_ACCESS.set(True)
+    try:
+        with app.app_context():
+            r = erp_tools.contract_profitability(date_from="2026-06", date_to="2026-07")
+    finally:
+        erp_tools.FULL_ACCESS.reset(token)
+    assert r["profit_available"] is False and r["declined"] == []
+    assert r["notes"][0].startswith("PROFIT CAN'T BE WORKED OUT") and "Of 5000 time-sheet lines" in r["notes"][0]
+    assert "0 carry a contract number" in r["notes"][0]
+    by_no = {c["contract_no"]: c for c in r["contracts"]}
+    assert by_no["SC00132"]["trend"].startswith("not comparable")
+    assert by_no["SC00132"]["months_without_invoice"] == ["2026-07"]
+    assert by_no["SC00132"]["invoices_cover"] == ["01/06/26..31/08/26"]
+    assert by_no["SC00083"]["trend"] == "no change" and r["not_comparable"] == ["SC00132"]
+    json.dumps(r)

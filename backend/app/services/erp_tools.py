@@ -785,7 +785,9 @@ def contract_profitability(contract_no="", date_from="", date_to=""):
         f"-SUM(CASE WHEN {in_month(y, m, 's.[Posting Date]')} THEN s.[Amount (LCY)] ELSE 0 END) AS rev_{i}"
         for i, (y, m) in enumerate(months))
     revenue = {r["contract_no"]: r for r in erp.query(
-        f"SELECT TOP 200 s.[Service Contract No_] AS contract_no, {rev_cols} FROM {sle} s "
+        f"SELECT TOP 200 s.[Service Contract No_] AS contract_no, {rev_cols}, "
+        f"MIN(s.[Contract Invoice Period]) AS covers_first, MAX(s.[Contract Invoice Period]) AS covers_last "
+        f"FROM {sle} s "
         f"WHERE s.[Entry Type] = 1 AND s.[Service Contract No_] <> '' AND (:c = '' OR s.[Service Contract No_] = :c) "
         f"AND s.[Posting Date] >= :df AND s.[Posting Date] <= :dt "
         f"GROUP BY s.[Service Contract No_] ORDER BY -SUM(s.[Amount (LCY)]) DESC", p)}
@@ -829,6 +831,21 @@ def contract_profitability(contract_no="", date_from="", date_to=""):
         f"OR EXISTS (SELECT 1 FROM {ts} d WHERE d.[Contract No_] = h.[Contract No_] "
         f"AND d.[Date] >= :df AND d.[Date] <= :dt)) ORDER BY h.[Annual Amount] DESC", p)}
 
+    # How much of the time sheets can be tied to a contract at all (explains zero costs).
+    coverage = erp.query(
+        f"SELECT COUNT(*) AS lines, SUM(CASE WHEN d.[Contract No_] <> '' THEN 1 ELSE 0 END) AS with_contract, "
+        f"COUNT(DISTINCT NULLIF(d.[Contract No_], '')) AS contracts FROM {ts} d "
+        f"WHERE d.[Date] >= :df AND d.[Date] <= :dt", p)
+    on_sheets = erp.query(
+        f"SELECT TOP 10 d.[Contract No_] AS contract_no, COUNT(*) AS lines FROM {ts} d "
+        f"WHERE d.[Contract No_] <> '' AND d.[Date] >= :df AND d.[Date] <= :dt "
+        f"GROUP BY d.[Contract No_] ORDER BY COUNT(*) DESC", p)
+    cov = _rows(coverage)[0] if coverage else {}
+    time_sheets = {"lines_in_period": cov.get("lines") or 0,
+                   "lines_with_a_contract_number": cov.get("with_contract") or 0,
+                   "contracts_on_time_sheets": cov.get("contracts") or 0,
+                   "most_used_contract_numbers": [r["contract_no"] for r in on_sheets]}
+
     labels = [f"{y:04d}-{m:02d}" for y, m in months]
     money = lambda v: round(float(v or 0), 2)
     contracts, totals = [], [{"month": lb, "revenue": 0.0, "staff_cost": 0.0, "profit": 0.0} for lb in labels]
@@ -863,13 +880,23 @@ def contract_profitability(contract_no="", date_from="", date_to=""):
             t["profit"] += r["profit"]
         entry = {"contract_no": no, "customer_no": h.get("customer_no"), "customer_name": h.get("customer_name"),
                  "billed": INVOICE_PERIOD.get(period, period) if h else "unknown",
+                 "status": CONTRACT_STATUS.get(h.get("status"), h.get("status")) if h else "unknown",
                  "annual_amount": money(annual) if h else None,
                  "next_invoice_date": _clean(_day(h.get("next_invoice_date"))) if h else None,
                  "revenue_basis": basis, "months": rows}
+        covers = sorted({str(v).strip() for v in (rv.get("covers_first"), rv.get("covers_last")) if v and str(v).strip()})
+        if covers:
+            entry["invoices_cover"] = covers   # the period the invoices were for, as the ERP records it
+        gaps = [r["month"] for r in rows if not r["invoiced"]]
         if len(rows) > 1:
             first, last = rows[0]["profit"], rows[-1]["profit"]
             entry["profit_change"] = round(last - first, 2)
-            entry["trend"] = "declined" if last < first else "improved" if last > first else "no change"
+            if basis == "invoiced" and gaps and len(gaps) < len(rows):
+                # An invoice in one month and none in another is billing timing, not profit.
+                entry["trend"] = "not comparable: invoiced in some months only"
+                entry["months_without_invoice"] = gaps
+            else:
+                entry["trend"] = "declined" if last < first else "improved" if last > first else "no change"
         if not any(r["staff_on_time_sheets"] for r in rows):
             entry["note"] = "No staff on this contract's time sheets in the period, so no staff cost is counted."
             no_staff.append(no)
@@ -886,7 +913,15 @@ def contract_profitability(contract_no="", date_from="", date_to=""):
         for k in ("revenue", "staff_cost", "profit"):
             t[k] = round(t[k], 2)
         t["margin_percent"] = round(t["profit"] / t["revenue"] * 100, 1) if t["revenue"] else None
-    notes = ["Staff cost is the payroll (gross pay plus employer contributions) of the people on each "
+    costed = any(m["staff_cost"] for c in contracts for m in c["months"])
+    notes = [] if costed else [
+        f"PROFIT CAN'T BE WORKED OUT FOR THIS PERIOD: no staff cost could be linked to any of these "
+        f"contracts. Of {time_sheets['lines_in_period']} time-sheet lines in the period, "
+        f"{time_sheets['lines_with_a_contract_number']} carry a contract number"
+        + (f" (contracts on time sheets: {', '.join(time_sheets['most_used_contract_numbers'])})"
+           if time_sheets["most_used_contract_numbers"] else "")
+        + ". The figures below are revenue only, not profit."]
+    notes += ["Staff cost is the payroll (gross pay plus employer contributions) of the people on each "
              "contract's time sheets, shared by their time on it. Other costs (equipment, transport, "
              "supervision, overheads) aren't in the ERP per contract and aren't included."]
     if no_staff:
@@ -898,8 +933,10 @@ def contract_profitability(contract_no="", date_from="", date_to=""):
     if len(headers) >= 200 or len(revenue) >= 200 or len(costs) >= 200:
         notes.append("Only the 200 largest contracts were read; ask about one contract for the rest.")
     out = {"period": f"{start.isoformat()} to {end.isoformat()}", "months": labels,
-           "contract_no": p["c"] or None, "contracts": contracts, "totals_per_month": totals,
-           "declined": [c["contract_no"] for c in contracts if c.get("trend") == "declined"],
+           "contract_no": p["c"] or None, "profit_available": costed, "time_sheets": time_sheets,
+           "contracts": contracts, "totals_per_month": totals,
+           "declined": [c["contract_no"] for c in contracts if costed and c.get("trend") == "declined"],
+           "not_comparable": [c["contract_no"] for c in contracts if str(c.get("trend", "")).startswith("not comparable")],
            "notes": notes}
     if not contracts:
         out["note"] = "No contract earned revenue or had staff costs in this period."
@@ -1399,7 +1436,13 @@ then the rest, then the totals per month. Say in one line what the figures cover
 the monthly contract value (or what was invoiced, for monthly-billed contracts) and cost is
 the pay of the staff on each contract's time sheets; other costs aren't included. Name the
 contracts the lookup's notes flag (no staff on time sheets, staff without payroll), because
-their profit is overstated.
+their profit is overstated. If profit_available is false, no staff cost could be linked:
+say first, plainly, that profitability can't be worked out for this period and why (quote
+the time-sheet counts from the notes), then show revenue per month and call it revenue,
+never profit, and don't say any contract's profitability declined. A contract whose trend
+is "not comparable" was invoiced in some months only: say which months had an invoice,
+what period the invoice covered (invoices_cover) and how it's billed, and don't call it a
+decline.
 
 Billing comparisons: a month with no invoice on a contract billed every two months,
 quarterly, half-yearly or yearly isn't a decline: say it wasn't due, using the contract's
