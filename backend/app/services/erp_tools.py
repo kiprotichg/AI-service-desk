@@ -608,8 +608,8 @@ def data_quality():
     out_contracts["active_never_invoiced"] = never[0]["n"] if never else 0
     return {"service_items": first(items), "customers": first(customers), "contracts": out_contracts,
             "active_contracts_never_invoiced": _rows(never_list),
-            "not_recorded_in_the_erp": "Staff costs and deployment per contract: the time sheets "
-                                       "don't record the contract, so no contract has them."}
+            "not_recorded_in_the_erp": "Costs other than staff pay (equipment, transport, overheads) "
+                                       "per contract."}
 
 
 _DATE_ARG = re.compile(r"^\s*(\d{4})-(\d{1,2})(?:-(\d{1,2}))?\s*$")
@@ -692,12 +692,217 @@ def contract_billing(contract_no="", customer_no="", date_from="", date_to=""):
             f"ORDER BY s.[Service Contract No_], y, mo", params)
         out["contract_per_month"] = [{"contract_no": r["contract_no"], "month": f"{r['y']:04d}-{r['mo']:02d}",
                                       "amount_invoiced": _clean(r["amount_invoiced"])} for r in by_month]
+    if out.get("contracts_by_amount") or out.get("contract_per_month"):
+        _add_billing_cycles(out, params)
     first = out.get("first_invoice")
     out["period"] = (f"{out['date_from'] or 'the first invoice'} to {out['date_to'] or 'the latest invoice'}"
                      if given_from or given_to else
                      f"all invoices ever posted ({first} to {out.get('last_invoice')})" if first else "all time")
     if not (totals and totals[0]["invoice_count"]):
         out["note"] = "No posted contract invoices match this."
+    return out
+
+
+def _add_billing_cycles(out, params):
+    """How often each invoiced contract is billed, and its next invoice date, so a month
+    without an invoice on a quarterly or yearly contract isn't mistaken for a drop."""
+    cycles = {r["contract_no"]: r for r in erp.query(
+        f"SELECT TOP 200 h.[Contract No_] AS contract_no, h.[Invoice Period] AS invoice_period, "
+        f"h.[Next Invoice Date] AS next_invoice_date FROM {_t('Service Contract Header')} h "
+        f"WHERE EXISTS (SELECT 1 FROM {_t('Service Ledger Entry')} s WHERE s.[Service Contract No_] = "
+        f"h.[Contract No_] AND s.[Entry Type] = 1 AND (:cu = '' OR s.[Customer No_] = :cu) "
+        f"AND s.[Posting Date] >= :df AND s.[Posting Date] <= :dt)", params)}
+    for row in out.get("contracts_by_amount", []):
+        c = cycles.get(row["contract_no"])
+        if c:
+            row["billed"] = INVOICE_PERIOD.get(c["invoice_period"], c["invoice_period"])
+            row["next_invoice_date"] = _clean(_day(c["next_invoice_date"]))
+    if out.get("contract_per_month"):
+        out["billing_cycles"] = {no: INVOICE_PERIOD.get(c["invoice_period"], c["invoice_period"])
+                                 for no, c in cycles.items()}
+        out["billing_note"] = ("A contract billed every two months, quarterly, half-yearly or yearly "
+                               "has months with no invoice: that isn't a drop in revenue.")
+
+
+MAX_PROFIT_MONTHS = 12
+
+
+def _months(start, end):
+    """[(year, month), ...] from start to end, at most MAX_PROFIT_MONTHS (the latest kept)."""
+    out, y, m = [], start.year, start.month
+    while (y, m) <= (end.year, end.month):
+        out.append((y, m))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out[-MAX_PROFIT_MONTHS:]
+
+
+def _month_end(y, m):
+    return dt.date(y + m // 12, m % 12 + 1, 1) - dt.timedelta(days=1)
+
+
+def _day(value):
+    """A date from the ERP (datetime or date), or None for NAV's empty date (1753-01-01)."""
+    if value is None:
+        return None
+    d = value.date() if isinstance(value, dt.datetime) else value
+    return None if d <= dt.date(1753, 1, 1) else d
+
+
+def contract_profitability(contract_no="", date_from="", date_to=""):
+    """Profit per service contract, month by month: revenue, staff cost and profit, so
+    months can be compared (e.g. June and July) and falling contracts picked out.
+    Admins only: the cost comes from payroll.
+
+    - Revenue: the contract's monthly value (yearly amount / 12) while it runs, because
+      contracts billed quarterly or yearly would otherwise look like losses in the months
+      between invoices. Monthly-billed contracts (and ones without a yearly amount) use
+      what was invoiced that month. Both figures are returned.
+    - Staff cost: each person on the contract's time sheets (Time Sheet Detail), their
+      gross pay (payroll codes starting with E) plus employer contributions for the month
+      (Payroll Transaction Ledger), shared by the part of that month's time spent on this
+      contract. Time sheets name resources; the Employee card's Resource No. links them to
+      payroll.
+    """
+    if not FULL_ACCESS.get():
+        return {"error": PRIVATE_MESSAGE + " Contract profitability uses payroll costs, so only "
+                         "admins can see it; contract_billing shows what was invoiced."}
+    end = _date_arg(date_to, end=True) or dt.date.today()
+    start = _date_arg(date_from)
+    if start is None:   # default: this month and the two before it
+        y, m = end.year, end.month - 2
+        while m < 1:
+            y, m = y - 1, m + 12
+        start = dt.date(y, m, 1)
+    if start > end:
+        start, end = end, start
+    months = _months(start, end)
+    start = max(start, dt.date(*months[0], 1))
+    p = {"c": (contract_no or "").strip().upper(), "df": start, "dt": end, "pf": start.replace(day=1)}
+    in_month = lambda y, m, col: f"YEAR({col}) = {int(y)} AND MONTH({col}) = {int(m)}"
+    sle, ts = _t('Service Ledger Entry'), _t('Time Sheet Detail')
+
+    rev_cols = ", ".join(
+        f"-SUM(CASE WHEN {in_month(y, m, 's.[Posting Date]')} THEN s.[Amount (LCY)] ELSE 0 END) AS rev_{i}"
+        for i, (y, m) in enumerate(months))
+    revenue = {r["contract_no"]: r for r in erp.query(
+        f"SELECT TOP 200 s.[Service Contract No_] AS contract_no, {rev_cols} FROM {sle} s "
+        f"WHERE s.[Entry Type] = 1 AND s.[Service Contract No_] <> '' AND (:c = '' OR s.[Service Contract No_] = :c) "
+        f"AND s.[Posting Date] >= :df AND s.[Posting Date] <= :dt "
+        f"GROUP BY s.[Service Contract No_] ORDER BY -SUM(s.[Amount (LCY)]) DESC", p)}
+
+    cost_cols = ", ".join(
+        f"SUM(CASE WHEN x.y = {y} AND x.m = {m} THEN x.cost ELSE 0 END) AS cost_{i}, "
+        f"COUNT(DISTINCT CASE WHEN x.y = {y} AND x.m = {m} THEN x.r END) AS staff_{i}, "
+        f"COUNT(DISTINCT CASE WHEN x.y = {y} AND x.m = {m} AND x.nopay = 1 THEN x.r END) AS nopay_{i}"
+        for i, (y, m) in enumerate(months))
+    costs = {r["contract_no"]: r for r in erp.query(
+        f"WITH tc AS (SELECT d.[Contract No_] AS c, d.[Resource No_] AS r, YEAR(d.[Date]) AS y, "
+        f"MONTH(d.[Date]) AS m, SUM(d.[Quantity]) AS q FROM {ts} d WHERE d.[Resource No_] <> '' "
+        f"AND d.[Date] >= :df AND d.[Date] <= :dt "
+        f"GROUP BY d.[Contract No_], d.[Resource No_], YEAR(d.[Date]), MONTH(d.[Date])), "
+        f"tot AS (SELECT r, y, m, SUM(q) AS qa FROM tc GROUP BY r, y, m), "
+        f"emp AS (SELECT e.[Resource No_] AS r, MAX(e.[No_]) AS e FROM {_t('Employee')} e "
+        f"WHERE e.[Resource No_] <> '' GROUP BY e.[Resource No_]), "
+        f"pay AS (SELECT p.[Employee No] AS e, YEAR(p.[Period]) AS y, MONTH(p.[Period]) AS m, "
+        f"SUM(CASE WHEN p.[Code] LIKE 'E%' THEN p.[Amount] ELSE 0 END) + SUM(p.[Employer Amount]) AS cost "
+        f"FROM {_t('Payroll Transaction Ledger')} p WHERE p.[Period] >= :pf AND p.[Period] <= :dt "
+        f"GROUP BY p.[Employee No], YEAR(p.[Period]), MONTH(p.[Period])), "
+        f"x AS (SELECT tc.c, tc.r, tc.y, tc.m, pay.cost * tc.q / NULLIF(tot.qa, 0) AS cost, "
+        f"CASE WHEN pay.cost IS NULL THEN 1 ELSE 0 END AS nopay FROM tc "
+        f"JOIN tot ON tot.r = tc.r AND tot.y = tc.y AND tot.m = tc.m "
+        f"LEFT JOIN emp ON emp.r = tc.r "
+        f"LEFT JOIN pay ON pay.e = COALESCE(emp.e, tc.r) AND pay.y = tc.y AND pay.m = tc.m "
+        f"WHERE tc.c <> '' AND (:c = '' OR tc.c = :c)) "
+        f"SELECT TOP 200 x.c AS contract_no, {cost_cols} FROM x GROUP BY x.c ORDER BY SUM(x.cost) DESC", p)}
+
+    headers = {r["contract_no"]: r for r in erp.query(
+        f"SELECT TOP 200 h.[Contract No_] AS contract_no, h.[Customer No_] AS customer_no, "
+        f"c.[Name] AS customer_name, h.[Invoice Period] AS invoice_period, h.[Annual Amount] AS annual_amount, "
+        f"h.[Status] AS status, h.[Starting Date] AS starting_date, h.[Expiration Date] AS expiration_date, "
+        f"h.[Next Invoice Date] AS next_invoice_date "
+        f"FROM {_t('Service Contract Header')} h LEFT JOIN {_t('Customer')} c ON c.[No_] = h.[Customer No_] "
+        f"WHERE h.[Contract Type] = 1 AND (:c = '' OR h.[Contract No_] = :c) AND ("
+        f"(h.[Status] = 1 AND h.[Starting Date] <= :dt AND (h.[Expiration Date] < '1753-01-02' "
+        f"OR h.[Expiration Date] >= :df)) "
+        f"OR EXISTS (SELECT 1 FROM {sle} s WHERE s.[Service Contract No_] = h.[Contract No_] "
+        f"AND s.[Entry Type] = 1 AND s.[Posting Date] >= :df AND s.[Posting Date] <= :dt) "
+        f"OR EXISTS (SELECT 1 FROM {ts} d WHERE d.[Contract No_] = h.[Contract No_] "
+        f"AND d.[Date] >= :df AND d.[Date] <= :dt)) ORDER BY h.[Annual Amount] DESC", p)}
+
+    labels = [f"{y:04d}-{m:02d}" for y, m in months]
+    money = lambda v: round(float(v or 0), 2)
+    contracts, totals = [], [{"month": lb, "revenue": 0.0, "staff_cost": 0.0, "profit": 0.0} for lb in labels]
+    no_staff, part_costed = [], []
+    for no in sorted(set(headers) | set(revenue) | set(costs)):
+        h, rv, co = headers.get(no, {}), revenue.get(no, {}), costs.get(no, {})
+        annual = float(h.get("annual_amount") or 0)
+        period = h.get("invoice_period")
+        monthly_billed = period == 0
+        basis = "invoiced" if monthly_billed or annual <= 0 else "monthly contract value"
+        starts, expires = _day(h.get("starting_date")), _day(h.get("expiration_date"))
+        rows = []
+        for i, (y, m) in enumerate(months):
+            running = (h.get("status") == 1 and (starts is None or starts <= _month_end(y, m))
+                       and (expires is None or expires >= dt.date(y, m, 1)))
+            invoiced = money(rv.get(f"rev_{i}"))
+            value = round(annual / 12, 2) if running and annual > 0 else 0.0
+            revenue_used = invoiced if basis == "invoiced" else value
+            cost = money(co.get(f"cost_{i}"))
+            profit = round(revenue_used - cost, 2)
+            rows.append({"month": labels[i], "revenue": revenue_used, "invoiced": invoiced,
+                         "monthly_contract_value": value, "staff_cost": cost,
+                         "staff_on_time_sheets": co.get(f"staff_{i}") or 0,
+                         "staff_without_payroll": co.get(f"nopay_{i}") or 0,
+                         "profit": profit,
+                         "margin_percent": round(profit / revenue_used * 100, 1) if revenue_used else None})
+        if not any(r["revenue"] or r["staff_cost"] for r in rows):
+            continue   # nothing earned or spent in the period
+        for t, r in zip(totals, rows):
+            t["revenue"] += r["revenue"]
+            t["staff_cost"] += r["staff_cost"]
+            t["profit"] += r["profit"]
+        entry = {"contract_no": no, "customer_no": h.get("customer_no"), "customer_name": h.get("customer_name"),
+                 "billed": INVOICE_PERIOD.get(period, period) if h else "unknown",
+                 "annual_amount": money(annual) if h else None,
+                 "next_invoice_date": _clean(_day(h.get("next_invoice_date"))) if h else None,
+                 "revenue_basis": basis, "months": rows}
+        if len(rows) > 1:
+            first, last = rows[0]["profit"], rows[-1]["profit"]
+            entry["profit_change"] = round(last - first, 2)
+            entry["trend"] = "declined" if last < first else "improved" if last > first else "no change"
+        if not any(r["staff_on_time_sheets"] for r in rows):
+            entry["note"] = "No staff on this contract's time sheets in the period, so no staff cost is counted."
+            no_staff.append(no)
+        elif any(r["staff_without_payroll"] for r in rows):
+            entry["note"] = "Some staff on this contract have no payroll for a month, so the cost is understated."
+            part_costed.append(no)
+        contracts.append(entry)
+
+    if len(months) > 1:
+        contracts.sort(key=lambda c: (c.get("profit_change", 0), c["contract_no"]))   # biggest falls first
+    else:
+        contracts.sort(key=lambda c: -c["months"][0]["profit"])
+    for t in totals:
+        for k in ("revenue", "staff_cost", "profit"):
+            t[k] = round(t[k], 2)
+        t["margin_percent"] = round(t["profit"] / t["revenue"] * 100, 1) if t["revenue"] else None
+    notes = ["Staff cost is the payroll (gross pay plus employer contributions) of the people on each "
+             "contract's time sheets, shared by their time on it. Other costs (equipment, transport, "
+             "supervision, overheads) aren't in the ERP per contract and aren't included."]
+    if no_staff:
+        notes.append(f"{len(no_staff)} contract(s) have no staff on their time sheets in the period "
+                     f"({', '.join(no_staff[:15])}), so their profit equals their revenue.")
+    if part_costed:
+        notes.append(f"{len(part_costed)} contract(s) have staff with months without payroll "
+                     f"({', '.join(part_costed[:15])}), so their cost is understated.")
+    if len(headers) >= 200 or len(revenue) >= 200 or len(costs) >= 200:
+        notes.append("Only the 200 largest contracts were read; ask about one contract for the rest.")
+    out = {"period": f"{start.isoformat()} to {end.isoformat()}", "months": labels,
+           "contract_no": p["c"] or None, "contracts": contracts, "totals_per_month": totals,
+           "declined": [c["contract_no"] for c in contracts if c.get("trend") == "declined"],
+           "notes": notes}
+    if not contracts:
+        out["note"] = "No contract earned revenue or had staff costs in this period."
     return out
 
 
@@ -964,6 +1169,19 @@ LOOKUPS = {
                           "date_from": dict(_STR, description="Optional first day, YYYY-MM-DD (or YYYY-MM)"),
                           "date_to": dict(_STR, description="Optional last day, YYYY-MM-DD (or YYYY-MM)")},
                          []),
+    "contract_profitability": (contract_profitability, "ADMINS ONLY (reads payroll). Profitability "
+                               "of service contracts month by month: revenue (monthly contract value, or "
+                               "what was invoiced for monthly-billed contracts), staff cost (payroll of the "
+                               "staff on each contract's time sheets) and profit, for every contract or "
+                               "one, with each contract's change from the first to the last month and the "
+                               "contracts whose profit declined. Use it for profit, margin, profitability "
+                               "and 'is this contract making money' questions, and to compare months.",
+                               {"contract_no": dict(_STR, description="Optional contract number, e.g. SC00123; "
+                                                    "empty for every contract"),
+                                "date_from": dict(_STR, description="First day or month, YYYY-MM-DD or YYYY-MM "
+                                                  "(default: two months before date_to)"),
+                                "date_to": dict(_STR, description="Last day or month, YYYY-MM-DD or YYYY-MM "
+                                                "(default today)")}, []),
     "staff_roster": (staff_roster, "How many staff (guards) are rostered on the service time sheets "
                      "for a date range, with shifts and planned hours, per resource group and per day. "
                      "Defaults to the 7 days from today. Counts only; it can't tell the site, customer "
@@ -1030,6 +1248,9 @@ EXAMPLE_QUESTIONS = [
     ("How much have we invoiced on contract SC00123?", ["contract_billing"]),
     ("What did we bill on contracts each month this year?", ["contract_billing"]),
     ("Which contracts brought in the most invoiced revenue?", ["contract_billing"]),
+    ("Compare the profitability of all service contracts between June and July 2026",
+     ["contract_profitability"]),
+    ("Is contract SC00123 making money?", ["contract_profitability"]),
     ("Rank our customers by revenue", ["contract_billing"]),
     ("Compare what we billed in June and July, per contract",
      ["contract_billing", "contract_billing"]),
@@ -1171,6 +1392,20 @@ user didn't give a period, don't add one: use all the data and say so. To compar
 (for example June and July), show each contract's or customer's figure in each period and
 the change, and point out the ones that went down.
 
+Profitability: answer the question exactly as asked, from contract_profitability. When
+comparing months, give each contract's revenue, staff cost and profit in each month and the
+change, list the contracts whose profit declined first (highlighted, biggest fall first),
+then the rest, then the totals per month. Say in one line what the figures cover: revenue is
+the monthly contract value (or what was invoiced, for monthly-billed contracts) and cost is
+the pay of the staff on each contract's time sheets; other costs aren't included. Name the
+contracts the lookup's notes flag (no staff on time sheets, staff without payroll), because
+their profit is overstated.
+
+Billing comparisons: a month with no invoice on a contract billed every two months,
+quarterly, half-yearly or yearly isn't a decline: say it wasn't due, using the contract's
+billing cycle and next invoice date from the lookup. Only call it a drop when an invoice
+that was due is lower or missing.
+
 Reports and recommendations: build them from the ERP figures you looked up (for example
 contracts and customers by amount invoiced, highest and lowest, and gaps in the data), and
 base each recommendation on those figures. Don't recommend reports or features you can't
@@ -1187,8 +1422,9 @@ end and invoice dates come only from contract_details or find_contracts.
 Private data: payroll, HR, bank and system tables, and private columns (ID and social
 security numbers, bank accounts, salaries, birth dates), can only be read by admins. If a
 tool says something is private, tell the user only admins can see it. Contract
-profitability per contract can't be worked out, because the time sheets don't record the
-contract, so staff costs can't be linked to contracts; say so, and show what was invoiced.
+profitability (profit, margin, "is it making money", comparing months) comes from
+contract_profitability, which only admins can use: if it says it's private, say only admins
+can see profitability and show what was invoiced (contract_billing) instead.
 Say briefly that the figures come from the ERP. If a lookup finds nothing or fails, say so
 plainly. Customer numbers look like the "number" values the lookups return. Amounts are in
 the company's own currency: write them as plain numbers with thousands separators, never

@@ -342,7 +342,7 @@ def test_examples_and_guidance_reach_the_model(app):
 
 def test_every_lookup_is_declared_to_the_model():
     declared = {d.name for d in erp_tools.gemini_tool().function_declarations}
-    assert declared == set(erp_tools.LOOKUPS) and len(declared) == 20
+    assert declared == set(erp_tools.LOOKUPS) and len(declared) == 21
 
 
 def test_rank_customers_by_services_and_value(app, fake_query):
@@ -659,7 +659,8 @@ def test_billing_and_roster_are_service_only(app):
     app.config.update(ERP)
     with app.app_context():
         text = erp_tools.instructions(mode="service")
-    assert "contract_billing" in text and "can't be worked out" in text
+    assert "contract_billing" in text and "contract_profitability" in text
+    assert "can't be worked out" not in text and "isn't a decline" in text
     assert "Today is 20" in text
 
 
@@ -846,3 +847,90 @@ def test_data_quality_finds_active_contracts_never_invoiced(app, fake_query):
     assert "NOT EXISTS" in fake_query.calls[3][0] and "[Entry Type] = 1" in fake_query.calls[3][0]
     assert r["contracts"]["active_never_invoiced"] == 1
     assert r["active_contracts_never_invoiced"][0]["contract_no"] == "SC90001"
+
+
+# ------------------------------------------------------------ profitability
+def _profit_rows():
+    import datetime as _dt
+    revenue = [{"contract_no": "SC00132", "rev_0": decimal.Decimal("668345.49"), "rev_1": 0},
+               {"contract_no": "SC00500", "rev_0": 100, "rev_1": 100}]
+    costs = [{"contract_no": "SC00132", "cost_0": 40000, "staff_0": 4, "nopay_0": 0,
+              "cost_1": 45000, "staff_1": 4, "nopay_1": 1},
+             {"contract_no": "SC00500", "cost_0": 30, "staff_0": 1, "nopay_0": 0,
+              "cost_1": 20, "staff_1": 1, "nopay_1": 0}]
+    headers = [{"contract_no": "SC00132", "customer_no": "C1", "customer_name": "ANIL D. DERONDRA",
+                "invoice_period": 2, "annual_amount": 1200000, "status": 1,
+                "starting_date": _dt.datetime(2025, 1, 1), "expiration_date": _dt.datetime(1753, 1, 1),
+                "next_invoice_date": _dt.datetime(2026, 9, 1)},
+               {"contract_no": "SC00500", "customer_no": "C2", "customer_name": "Monthly Ltd",
+                "invoice_period": 0, "annual_amount": 1200, "status": 1,
+                "starting_date": _dt.datetime(2025, 1, 1), "expiration_date": _dt.datetime(1753, 1, 1),
+                "next_invoice_date": _dt.datetime(2026, 8, 1)},
+               {"contract_no": "SC00999", "customer_no": "C3", "customer_name": "Idle Ltd",
+                "invoice_period": 4, "annual_amount": 0, "status": 1,
+                "starting_date": _dt.datetime(2025, 1, 1), "expiration_date": _dt.datetime(1753, 1, 1),
+                "next_invoice_date": None}]
+    return [revenue, costs, headers]
+
+
+def test_profitability_is_admins_only(app, fake_query):
+    with app.app_context():
+        r = erp_tools.contract_profitability(date_from="2026-06", date_to="2026-07")
+    assert "only admins" in r["error"] and fake_query.calls == []
+
+
+def test_profitability_compares_months_and_flags_declines(app, fake_query):
+    fake_query.queue += _profit_rows()
+    token = erp_tools.FULL_ACCESS.set(True)
+    try:
+        with app.app_context():
+            r = erp_tools.contract_profitability(date_from="2026-06", date_to="2026-07")
+    finally:
+        erp_tools.FULL_ACCESS.reset(token)
+    assert r["months"] == ["2026-06", "2026-07"] and r["period"] == "2026-06-01 to 2026-07-31"
+    rev_sql, cost_sql, head_sql = (c[0] for c in fake_query.calls)
+    assert "YEAR(s.[Posting Date]) = 2026 AND MONTH(s.[Posting Date]) = 6" in rev_sql
+    assert "$Payroll Transaction Ledger]" in cost_sql and "$Time Sheet Detail]" in cost_sql
+    assert "x.y = 2026 AND x.m = 7" in cost_sql and "$Service Contract Header]" in head_sql
+
+    by_no = {c["contract_no"]: c for c in r["contracts"]}
+    assert "SC00999" not in by_no            # nothing earned or spent: left out
+    q = by_no["SC00132"]                     # billed quarterly: monthly value, not the invoice
+    assert q["billed"] == "quarterly" and q["revenue_basis"] == "monthly contract value"
+    assert [m["revenue"] for m in q["months"]] == [100000.0, 100000.0]
+    assert [m["invoiced"] for m in q["months"]] == [668345.49, 0.0]
+    assert [m["profit"] for m in q["months"]] == [60000.0, 55000.0]
+    assert q["trend"] == "declined" and q["profit_change"] == -5000.0 and "understated" in q["note"]
+    mth = by_no["SC00500"]                   # monthly-billed: what was invoiced
+    assert mth["revenue_basis"] == "invoiced" and [m["profit"] for m in mth["months"]] == [70.0, 80.0]
+    assert mth["trend"] == "improved"
+    assert r["declined"] == ["SC00132"] and r["contracts"][0]["contract_no"] == "SC00132"
+    assert r["totals_per_month"][0] == {"month": "2026-06", "revenue": 100100.0, "staff_cost": 40030.0,
+                                        "profit": 60070.0, "margin_percent": 60.0}
+    assert any("without payroll" in n for n in r["notes"])
+    json.dumps(r)
+
+
+def test_profitability_needs_admin_in_lookup_runner(app, fake_query):
+    with app.app_context():
+        r = erp_tools.run_lookup("contract_profitability", {"date_from": "2026-06"})
+    assert "only admins" in r["error"]
+
+
+def test_billing_comparison_carries_billing_cycles(app, fake_query):
+    import datetime as _dt
+    fake_query.queue += [
+        [{"invoice_count": 3, "amount_invoiced": 900, "contracts": 2, "customers": 2,
+          "first_invoice": _dt.datetime(2026, 6, 30), "last_invoice": _dt.datetime(2026, 7, 31)}],
+        [{"y": 2026, "mo": 7, "invoices": 1, "amount_invoiced": 100},
+         {"y": 2026, "mo": 6, "invoices": 2, "amount_invoiced": 800}],
+        [{"contract_no": "SC00132", "customer_no": "C1", "customer_name": "A", "invoices": 1,
+          "amount_invoiced": 700, "last_invoice": _dt.datetime(2026, 6, 30)}],
+        [],
+        [{"contract_no": "SC00132", "y": 2026, "mo": 6, "amount_invoiced": 700}],
+        [{"contract_no": "SC00132", "invoice_period": 2, "next_invoice_date": _dt.datetime(2026, 9, 30)}]]
+    with app.app_context():
+        r = erp_tools.contract_billing(date_from="2026-06", date_to="2026-07")
+    assert r["contracts_by_amount"][0]["billed"] == "quarterly"
+    assert r["contracts_by_amount"][0]["next_invoice_date"] == "2026-09-30"
+    assert r["billing_cycles"] == {"SC00132": "quarterly"} and "isn't a drop" in r["billing_note"]

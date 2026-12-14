@@ -632,6 +632,24 @@ refuses to run a lookup for them even if the model asks for one.
 | `contract_trend` | Contracts started per month, how many signed, and their yearly value |
 | `data_quality` | Gaps in the data: items without a group or serial number, customers without a city, unsigned contracts |
 
+**Contract profitability** (`contract_profitability`, admins only because it reads
+payroll): profit per contract, month by month, for every contract or one, so questions like
+"compare the profitability of all service contracts between June and July" are answered as
+asked, with the contracts whose profit fell listed first.
+- **Revenue** is the contract's monthly value (yearly amount / 12) while it runs, so a
+  quarterly or yearly contract doesn't look like a loss in the months between invoices.
+  Monthly-billed contracts (and ones without a yearly amount) use what was invoiced. Both
+  figures are returned.
+- **Staff cost** is the gross pay plus employer contributions of each person on the
+  contract's time sheets, shared by the part of their month spent on it (Employee card's
+  Resource No. links time sheets to payroll). Other costs aren't in the ERP per contract.
+- Contracts with no staff on their time sheets, or staff without payroll, are named,
+  because their profit is overstated.
+- Non-admins are told only admins can see profitability, and get what was invoiced.
+
+`contract_billing` also gives each contract's billing cycle and next invoice date, so a
+month with no invoice on a quarterly contract isn't called a decline.
+
 **Example questions** (`EXAMPLE_QUESTIONS` in `erp_tools.py`): about 25 questions, from
 simple ("Who is customer C00123?") to combined ("Do our top 3 customers all have active
 contracts?" uses `rank_customers` and then `find_contracts`). Each is paired with the
