@@ -717,11 +717,17 @@ def _add_billing_cycles(out, params):
         if c:
             row["billed"] = INVOICE_PERIOD.get(c["invoice_period"], c["invoice_period"])
             row["next_invoice_date"] = _clean(_day(c["next_invoice_date"]))
+            due = _day(c["next_invoice_date"])
+            if due and due < dt.date.today():
+                row["invoicing_overdue_since"] = _clean(due)
     if out.get("contract_per_month"):
         out["billing_cycles"] = {no: INVOICE_PERIOD.get(c["invoice_period"], c["invoice_period"])
                                  for no, c in cycles.items()}
         out["billing_note"] = ("A contract billed every two months, quarterly, half-yearly or yearly "
-                               "has months with no invoice: that isn't a drop in revenue.")
+                               "has months with no invoice: that isn't a drop in revenue, unless its "
+                               "next invoice date is on or before the end of that month, which means "
+                               "the invoice was due and wasn't posted.")
+        out["next_invoice_dates"] = {no: _clean(_day(c["next_invoice_date"])) for no, c in cycles.items()}
 
 
 MAX_PROFIT_MONTHS = 12
@@ -888,10 +894,22 @@ def contract_profitability(contract_no="", date_from="", date_to=""):
         if covers:
             entry["invoices_cover"] = covers   # the period the invoices were for, as the ERP records it
         gaps = [r["month"] for r in rows if not r["invoiced"]]
+        due = _day(h.get("next_invoice_date"))
+        # The contract's next invoice date is still on or before the end of a month that had no
+        # invoice: that invoice was due and hasn't been posted (missed or late billing).
+        missed = [r["month"] for (y, m), r in zip(months, rows)
+                  if not r["invoiced"] and due and due <= _month_end(y, m) and h.get("status") == 1
+                  and (expires is None or expires >= due)]
+        if due and due < dt.date.today() and h.get("status") == 1 and (expires is None or expires >= due):
+            entry["invoicing_overdue_since"] = _clean(due)
+        if missed:
+            entry["invoice_due_but_not_posted"] = missed
         if len(rows) > 1:
             first, last = rows[0]["profit"], rows[-1]["profit"]
             entry["profit_change"] = round(last - first, 2)
-            if basis == "invoiced" and gaps and len(gaps) < len(rows):
+            if basis == "invoiced" and missed:
+                entry["trend"] = "declined: an invoice that was due wasn't posted"
+            elif basis == "invoiced" and gaps and len(gaps) < len(rows):
                 # An invoice in one month and none in another is billing timing, not profit.
                 entry["trend"] = "not comparable: invoiced in some months only"
                 entry["months_without_invoice"] = gaps
@@ -937,6 +955,7 @@ def contract_profitability(contract_no="", date_from="", date_to=""):
            "contracts": contracts, "totals_per_month": totals,
            "declined": [c["contract_no"] for c in contracts if costed and c.get("trend") == "declined"],
            "not_comparable": [c["contract_no"] for c in contracts if str(c.get("trend", "")).startswith("not comparable")],
+           "invoices_due_but_not_posted": [c["contract_no"] for c in contracts if c.get("invoice_due_but_not_posted")],
            "notes": notes}
     if not contracts:
         out["note"] = "No contract earned revenue or had staff costs in this period."
@@ -1442,12 +1461,17 @@ the time-sheet counts from the notes), then show revenue per month and call it r
 never profit, and don't say any contract's profitability declined. A contract whose trend
 is "not comparable" was invoiced in some months only: say which months had an invoice,
 what period the invoice covered (invoices_cover) and how it's billed, and don't call it a
-decline.
+decline. A contract in invoices_due_but_not_posted is different: its next invoice date is on
+or before the end of a month with no invoice, so that invoice was due and wasn't posted.
+Highlight it as a real drop in billing (missed or late invoicing), with the next invoice
+date and invoicing_overdue_since. Never say an invoice "wasn't due" in a month that ends
+on or after the contract's next invoice date.
 
 Billing comparisons: a month with no invoice on a contract billed every two months,
 quarterly, half-yearly or yearly isn't a decline: say it wasn't due, using the contract's
-billing cycle and next invoice date from the lookup. Only call it a drop when an invoice
-that was due is lower or missing.
+billing cycle and next invoice date from the lookup. If the next invoice date is on or
+before the end of that month, the invoice was due and is missing: call that out as missed
+or late invoicing (invoicing_overdue_since), never as "not due".
 
 Reports and recommendations: build them from the ERP figures you looked up (for example
 contracts and customers by amount invoiced, highest and lowest, and gaps in the data), and

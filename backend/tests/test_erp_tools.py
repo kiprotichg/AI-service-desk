@@ -968,3 +968,47 @@ def test_profitability_without_linked_costs_says_so_and_flags_no_declines(app, f
     assert by_no["SC00132"]["invoices_cover"] == ["01/06/26..31/08/26"]
     assert by_no["SC00083"]["trend"] == "no change" and r["not_comparable"] == ["SC00132"]
     json.dumps(r)
+
+
+def test_invoice_due_but_not_posted_is_a_real_drop(app, fake_query):
+    """The live case: billed monthly, invoiced in June, next invoice date still 31 July."""
+    import datetime as _dt
+    revenue = [{"contract_no": "SC00132", "rev_0": decimal.Decimal("668345.49"), "rev_1": 0,
+                "covers_first": None, "covers_last": None},
+               {"contract_no": "SC00172", "rev_0": 0, "rev_1": decimal.Decimal("53062.50"),
+                "covers_first": None, "covers_last": None}]
+    head = lambda no, due: {"contract_no": no, "customer_no": "C", "customer_name": "X", "invoice_period": 0,
+                            "annual_amount": 0, "status": 1, "starting_date": _dt.datetime(2025, 1, 1),
+                            "expiration_date": _dt.datetime(1753, 1, 1), "next_invoice_date": due}
+    headers = [head("SC00132", _dt.datetime(2026, 7, 31)), head("SC00172", _dt.datetime(2026, 8, 1))]
+    fake_query.queue += [revenue, [], headers, [{"lines": 0, "with_contract": 0, "contracts": 0}], []]
+    token = erp_tools.FULL_ACCESS.set(True)
+    try:
+        with app.app_context():
+            r = erp_tools.contract_profitability(date_from="2026-06", date_to="2026-07")
+    finally:
+        erp_tools.FULL_ACCESS.reset(token)
+    by_no = {c["contract_no"]: c for c in r["contracts"]}
+    missed = by_no["SC00132"]
+    assert missed["invoice_due_but_not_posted"] == ["2026-07"]
+    assert missed["trend"].startswith("declined: an invoice that was due")
+    assert missed["invoicing_overdue_since"] == "2026-07-31"
+    later = by_no["SC00172"]   # nothing invoiced in June, but its next invoice is 1 August
+    assert "invoice_due_but_not_posted" not in later and later["trend"].startswith("not comparable")
+    assert r["invoices_due_but_not_posted"] == ["SC00132"]
+
+
+def test_billing_flags_overdue_invoicing(app, fake_query):
+    import datetime as _dt
+    fake_query.queue += [
+        [{"invoice_count": 1, "amount_invoiced": 700, "contracts": 1, "customers": 1,
+          "first_invoice": _dt.datetime(2026, 6, 30), "last_invoice": _dt.datetime(2026, 6, 30)}],
+        [{"y": 2026, "mo": 6, "invoices": 1, "amount_invoiced": 700}],
+        [{"contract_no": "SC00132", "customer_no": "C1", "customer_name": "A", "invoices": 1,
+          "amount_invoiced": 700, "last_invoice": _dt.datetime(2026, 6, 30)}],
+        [],
+        [{"contract_no": "SC00132", "invoice_period": 0, "next_invoice_date": _dt.datetime(2026, 7, 31)}]]
+    with app.app_context():
+        r = erp_tools.contract_billing(date_from="2026-06", date_to="2026-07")
+    row = r["contracts_by_amount"][0]
+    assert row["invoicing_overdue_since"] == "2026-07-31" and row["billed"] == "monthly"
