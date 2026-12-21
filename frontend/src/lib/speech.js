@@ -16,11 +16,21 @@ export const MIC_LANGS = [
   { code: "sw-KE", label: "Kiswahili" },
 ];
 
+// Browsers only allow the microphone on secure pages (https, or localhost). On a plain
+// http address they refuse it without asking, and there's no setting to allow it.
+export const micNeedsHttps = typeof window !== "undefined" && window.isSecureContext === false;
+export const HTTPS_MIC_MESSAGE = "Voice input needs a secure (https) address. This site is "
+  + "opened over http, so the browser won't let it use the microphone and there's nothing "
+  + "to allow in the address bar. Type your message instead, or ask your administrator to "
+  + "set up https for this site.";
+
 export function micErrorMessage(code) {
   switch (code) {
     case "not-allowed":
     case "service-not-allowed":
-      return "Microphone access is blocked. Allow it from the icon in the address bar.";
+      if (micNeedsHttps || window.isSecureContext === false) return HTTPS_MIC_MESSAGE;
+      return "Microphone access is blocked. Click the icon at the left of the address bar, "
+        + "set Microphone to Allow, then try again.";
     case "audio-capture": return "No microphone was found.";
     case "network": return "Voice typing needs an internet connection.";
     case "no-speech": return "Didn't hear anything. Try again.";
@@ -55,6 +65,10 @@ export function useDictation({ lang, onText }) {
 
   function start(baseText) {
     if (!Recognition || recRef.current) return;
+    if (window.isSecureContext === false) {   // the browser would refuse the microphone
+      setError(HTTPS_MIC_MESSAGE);
+      return;
+    }
     const rec = newRecognition(lang, { continuous: true });
     let finals = "";
     rec.onresult = (e) => {

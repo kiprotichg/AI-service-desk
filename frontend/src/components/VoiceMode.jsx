@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CloseIcon, MicIcon, StopIcon, VolumeIcon, VolumeOffIcon } from "./Icons.jsx";
 import {
-  micErrorMessage, newRecognition, speak, speechSupported, stopSpeaking, ttsSupported,
+  HTTPS_MIC_MESSAGE, micErrorMessage, newRecognition, speak, speechSupported, stopSpeaking, ttsSupported,
 } from "../lib/speech.js";
 
 const STATUS = {
@@ -38,6 +38,11 @@ export default function VoiceMode({ lang, onAsk, onClose }) {
 
   function listen() {
     if (!active.current || !speechSupported) return;
+    if (window.isSecureContext === false) {   // no microphone on http pages
+      setNote(HTTPS_MIC_MESSAGE);
+      setPhase("idle");
+      return;
+    }
     stopListening();
     stopSpeaking();
     const rec = newRecognition(lang);
