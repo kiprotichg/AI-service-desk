@@ -117,8 +117,13 @@ def _satisfaction():
 @bp.get("/health")
 def health():
     cfg = current_app.config
-    return jsonify({"status": "ok",
-                    "ai_mode": cfg["AI_PROVIDER"] if cfg["AI_ENABLED"] else "offline"})
+    out = {"status": "ok", "ai_mode": cfg["AI_PROVIDER"] if cfg["AI_ENABLED"] else "offline"}
+    # Once the site has an https address, pages opened over http move there (browsers
+    # only allow the microphone and location on https).
+    url = (cfg.get("APP_URL") or "").strip().rstrip("/")
+    if url.lower().startswith("https://"):
+        out["secure_url"] = url
+    return jsonify(out)
 
 
 def whatsapp_number(raw):

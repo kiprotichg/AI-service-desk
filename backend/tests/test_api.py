@@ -191,3 +191,10 @@ def test_create_agent_cli(app):
     with app.test_client() as c:
         res = c.post("/api/auth/login", json={"username": "bob", "password": "pw12345"})
         assert res.status_code == 200
+
+
+def test_health_gives_the_https_address_only_when_there_is_one(app, client):
+    app.config["APP_URL"] = "http://102.210.149.128:8000"
+    assert "secure_url" not in client.get("/api/health").get_json()
+    app.config["APP_URL"] = "https://102-210-149-128.sslip.io/"
+    assert client.get("/api/health").get_json()["secure_url"] == "https://102-210-149-128.sslip.io"

@@ -36,6 +36,18 @@ import CustomizeSidebarDialog from "./components/CustomizeSidebarDialog.jsx";
 const MapsPanel = lazy(() => import("./components/MapsPanel.jsx"));
 import { PluginsContext } from "./lib/plugins.js";
 
+// Opened over plain http while the site has an https address: go there instead, keeping
+// the page, so the microphone and location work for everyone.
+function moveToSecureAddress(secureUrl) {
+  if (!secureUrl || window.isSecureContext) return;
+  try {
+    const target = new URL(secureUrl);
+    if (target.protocol !== "https:" || target.origin === window.location.origin) return;
+    const { pathname, search, hash } = window.location;
+    window.location.replace(`${target.origin}${pathname}${search}${hash}`);
+  } catch { /* not a valid address: stay here */ }
+}
+
 const isNarrow = () => window.matchMedia("(max-width: 767px)").matches;
 const byName = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
@@ -80,7 +92,10 @@ export default function App() {
   // On phones the sidebar is an overlay and starts closed.
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow() && sidebarPref.load());
   useEffect(() => {
-    api.health().then((h) => setAiMode(h.ai_mode)).catch(() => setAiMode("down"));
+    api.health().then((h) => {
+      setAiMode(h.ai_mode);
+      moveToSecureAddress(h.secure_url);
+    }).catch(() => setAiMode("down"));
     // If the backend can't be reached, assume sign-in is required.
     api.config().then(setConfig).catch(() => setConfig({ helpdesk: null, require_login: true }));
     session.onLogout(() => setAgent(null));
