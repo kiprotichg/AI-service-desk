@@ -243,3 +243,21 @@ def test_fake_office_files_are_rejected(client):
     conv, h = _chat(client)
     res = _send(client, conv, h, files=[("report.docx", b"not really a zip")])
     assert res.status_code == 400 and "isn't a valid docx file" in res.get_json()["error"]
+
+
+def test_excel_from_an_answer_without_tables():
+    import io as _io
+    from openpyxl import load_workbook
+    from app.services.documents import to_xlsx
+    text = ("Here is the revenue comparison.\n\n### Contract SC00132 (ANIL D. DERONDRA)\n"
+            "- 2026-06 revenue: 668,345.49\n- 2026-07 revenue: 0\n- Trend: **not comparable**\n\n"
+            "### Totals\n- Margin: 40%\nSee https://example.test/x for more.")
+    ws = load_workbook(_io.BytesIO(to_xlsx(text, "Revenue"))).active
+    rows = [[c for c in r if c is not None] for r in ws.iter_rows(values_only=True)]
+    assert ws.title == "Answer"
+    assert rows[0] == ["Here is the revenue comparison."]
+    assert rows[1] == [] and rows[2] == ["Contract SC00132 (ANIL D. DERONDRA)"]
+    assert ws["A3"].font.bold
+    assert rows[3] == ["2026-06 revenue", 668345.49] and rows[4] == ["2026-07 revenue", 0]
+    assert rows[5] == ["Trend", "not comparable"]
+    assert ["Margin", 0.4] in rows and ["See https://example.test/x for more."] in rows

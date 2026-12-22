@@ -7,5 +7,3 @@ export const FORMAT_LABELS = {
   txt: "Plain text (.txt)",
 };
 
-/** True when the text has a Markdown table (| a | b |), so an Excel copy makes sense. */
-export const hasTable = (text) => /^\s*\|.*\|.*\|\s*$/m.test(text || "");

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client.js";
-import { FORMAT_LABELS, hasTable } from "../lib/formats.js";
+import { FORMAT_LABELS } from "../lib/formats.js";
 import Attachment from "./Attachment.jsx";
 import Menu from "./Menu.jsx";
 import { usePlugin } from "../lib/plugins.js";
@@ -111,7 +111,6 @@ function DownloadButton({ convId, messageId, token, content }) {
   }
 
   const items = Object.entries(FORMAT_LABELS)
-    .filter(([format]) => format !== "xlsx" || hasTable(content))
     .map(([format, label]) => ({ label, icon: <FileIcon width={18} height={18} />,
       onSelect: () => save(format) }));
   const title = state === "working" ? "Preparing download…"

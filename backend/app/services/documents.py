@@ -419,6 +419,44 @@ def _fill_sheet(ws, rows, header=True):
         ws.column_dimensions[col[0].column_letter].width = min(max(10, longest + 2), 60)
 
 
+_LABEL_VALUE = re.compile(r"^(?P<label>[^:]{1,80}?):\s+(?P<value>\S.*)$")
+
+
+def _text_sheet(ws, text):
+    """An answer without tables: headings as bold rows, "Label: value" lines split into
+    two columns (numbers as real numbers), everything else one line per row."""
+    from openpyxl.styles import Font
+    bold_rows = []
+
+    def add(line):
+        line = plain(line).strip()
+        if not line:
+            return
+        m = _LABEL_VALUE.match(line)
+        ws.append([m.group("label").strip(), _cell_value(m.group("value"))] if m else [line])
+
+    for kind, value in parse_blocks(text or ""):
+        if kind == "heading":
+            if ws.max_row > 1 or ws["A1"].value is not None:
+                ws.append([])
+            ws.append([plain(value[1]).strip()])
+            bold_rows.append(ws.max_row)
+        elif kind in ("bullets", "numbers"):
+            for item in value:
+                add(item)
+        elif kind == "code":
+            for line in value.splitlines():
+                if line.strip():
+                    ws.append([line])
+        else:
+            add(value)
+    for r in bold_rows:
+        ws.cell(row=r, column=1).font = Font(bold=True)
+    for col in ws.columns:
+        longest = max((len(str(c.value)) for c in col if c.value is not None), default=8)
+        ws.column_dimensions[col[0].column_letter].width = min(max(10, longest + 2), 80)
+
+
 def to_xlsx(text, title, rows=None):
     """Each table becomes a sheet; without tables, one line of text per row."""
     from openpyxl import Workbook
@@ -431,9 +469,8 @@ def to_xlsx(text, title, rows=None):
             sheet.title = "Table" if len(tables) == 1 else f"Table {n + 1}"
             _fill_sheet(sheet, table)
     else:
-        ws.title = "Text"
-        _fill_sheet(ws, [[plain(line)] for line in (text or "").splitlines() if line.strip()],
-                    header=False)
+        ws.title = "Answer"
+        _text_sheet(ws, text)
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
