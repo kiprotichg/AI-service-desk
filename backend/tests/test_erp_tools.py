@@ -156,7 +156,9 @@ def _setup(app, monkeypatch, client, email):
     monkeypatch.setattr(ai_service, "_get_gemini_client", lambda: fake)
     looked_up = []
     monkeypatch.setattr(erp_tools, "run_lookup",
-                        lambda name, args: looked_up.append((name, args)) or {"customers": [{"number": "C00309"}]})
+                        lambda name, args: looked_up.append((name, args)) or {
+                            "customers": [{"number": "C00309", "services": 265}],
+                            "amount_invoiced": 123456.78})
     token = client.post("/api/users/register", json={"name": "Jane", "email": email,
                                                      "password": "Secret123"}).get_json()["token"]
     conv = client.post("/api/conversations", json={"mode": "service"},
@@ -221,7 +223,10 @@ def test_failed_lookup_gets_no_live_data_note(app, client, monkeypatch):
                       headers={"X-Conversation-Token": conv["token"]},
                       json={"content": "How many services does Kenya Bank have?", "mode": "service"})
     done = [json.loads(line) for line in res.get_data(as_text=True).splitlines()][-1]
-    assert len(fake.calls) == 2                 # the model still got the error and answered
+    # The model still got the error and answered; its "265" isn't in any data, so it was
+    # asked once to rewrite the answer from the data.
+    assert len(fake.calls) == 3
+    assert ai_service.FIX_FIGURES.split(":")[0] in fake.calls[2]["contents"][-1].parts[0].text
     assert done["reply"]["erp_note"] == ""      # ...but without claiming live ERP data
 
 
@@ -710,6 +715,14 @@ def test_what_counts_as_an_unsupported_erp_claim():
     assert ai_service._unsupported_erp_claim("According to the ERP, 322 invoices were posted.")
     assert not ai_service._unsupported_erp_claim("Profit can't be worked out from the ERP.")
     assert not ai_service._unsupported_erp_claim("Step 1: open the Service module.")
+    made_up = "Customers by town:\n1. Nairobi: 84\n2. Mombasa: 42\n3. Kisumu: 35"
+    assert ai_service._unsupported_erp_claim(made_up)
+    assert ai_service._unsupported_erp_claim("Kenya Bank has 265 services.")
+    assert ai_service._unsupported_erp_claim("The balance is 1,250,000.00.")
+    how_to = ("To create a service order:\n1. Open the Service module.\n2. Choose New.\n"
+              "3. Pick the customer and save. It takes about 2 minutes.")
+    assert not ai_service._unsupported_erp_claim(how_to)
+    assert not ai_service._unsupported_erp_claim("Choose a period: 1 to 12 months, or Step 3: save.")
 
 
 
@@ -1012,3 +1025,35 @@ def test_billing_flags_overdue_invoicing(app, fake_query):
         r = erp_tools.contract_billing(date_from="2026-06", date_to="2026-07")
     row = r["contracts_by_amount"][0]
     assert row["invoicing_overdue_since"] == "2026-07-31" and row["billed"] == "monthly"
+
+
+class WrongFigureGemini(LookupGemini):
+    """Looks up a contract, gives a made-up total, then corrects it when told."""
+    def _stream(self, **kw):
+        self.calls.append(kw)
+        def say(text):
+            part = SimpleNamespace(function_call=None, text=text, thought=False)
+            return iter([SimpleNamespace(text=text, candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]))])])
+        if len(self.calls) == 1:
+            call = SimpleNamespace(name="contract_details", args={"contract_no": "SC90011"}, id="c1")
+            part = SimpleNamespace(function_call=call, text=None, thought=False)
+            return iter([SimpleNamespace(text=None, candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]))])])
+        if len(self.calls) == 2:
+            return say("SI9001 is 48,500 and SI9003 is 3,500: 52,000 in total.")
+        return say("SI9001 is 45,000 and SI9003 is 3,500: 48,500 in total.")
+
+
+def test_answer_with_figures_not_in_the_data_is_rewritten(app, client, monkeypatch):
+    _, looked_up, conv = _setup(app, monkeypatch, client, "jane@idealdynamics.co.ke")
+    fake = WrongFigureGemini()
+    monkeypatch.setattr(ai_service, "_get_gemini_client", lambda: fake)
+    monkeypatch.setattr(erp_tools, "run_lookup", lambda name, args: {
+        "lines": [{"service_item_no": "SI9001", "line_amount": 45000},
+                  {"service_item_no": "SI9003", "line_amount": 3500}], "lines_total_amount": 48500})
+    res = client.post(f"/api/conversations/{conv['id']}/messages?stream=1",
+                      headers={"X-Conversation-Token": conv["token"]},
+                      json={"content": "Prices on contract SC90011?", "mode": "service"})
+    events = [json.loads(line) for line in res.get_data(as_text=True).splitlines()]
+    assert [e["type"] for e in events].count("reset") == 1 and len(fake.calls) == 3
+    assert "52,000" in fake.calls[2]["contents"][-1].parts[0].text      # told what was wrong
+    assert events[-1]["reply"]["content"] == "SI9001 is 45,000 and SI9003 is 3,500: 48,500 in total."

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from flask import current_app, has_app_context
 
-from . import erp_tools, knowledge_base
+from . import erp_tools, figure_check, knowledge_base
 
 log = logging.getLogger(__name__)
 
@@ -173,7 +173,11 @@ PRECISION_RULE = """
 Precision: answer the exact question in your first sentence, then give the details.
 Use figures, names, document numbers and dates exactly as they appear in the data,
 articles, search results or files you were given: never round, estimate, or fill a gap
-with a guess. With any number or list taken from data, say what it covers (company,
+with a guess. Copy each figure with the meaning the data gives it: a line's amount is not
+the contract's total, and invoiced is not paid. Don't add up, subtract or otherwise work out
+figures yourself when the data already has them (use its totals and changes); if the
+question needs a calculation the data doesn't give, write it out (45,000 + 3,500 = 48,500)
+so it can be checked. With any number or list taken from data, say what it covers (company,
 date or period, and the status or filter used), and give the total when you list items.
 If the question is ambiguous in a way that would change the answer (which customer,
 which period, which document), ask one short question instead of guessing. If something
@@ -547,17 +551,37 @@ def _gemini_config(system, web_search, json_output=False, lookups=False, allow_c
 MAX_LOOKUP_ROUNDS = 6   # finding a table, reading its columns and querying it takes 3
 AI_BUSY = ("Sorry, the AI service is very busy right now, so I couldn't answer that. Please "
            "send your message again in a minute.")
+FIX_FIGURES = ("These figures in your answer aren't in the ERP data the lookups returned: {figures}. "
+               "Write the whole answer again. Copy every amount exactly from the lookup results, with "
+               "the meaning the data gives it (a line's amount isn't the total). Use the totals and "
+               "changes the lookups give; if you must calculate, write the calculation out "
+               "(45,000 + 3,500 = 48,500). If a figure isn't in the data, say it isn't available.")
 ANSWER_NOW = ("Answer my question now using the ERP data the lookups above returned. Don't call "
               "any more lookups; if something is missing, say what you couldn't find.")
-LOOKUP_FIRST = ("Your answer gave ERP figures, but no lookup was run, so they aren't real ERP data. "
+LOOKUP_FIRST = ("Your answer gave figures that look like ERP data, but no lookup was run, so they "
+                "aren't real. "
                 "Call the lookups that answer my question now, and use only the numbers they return.")
 _ERP_CLAIM = re.compile(r"\bERP\b", re.I)
 _FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
+# Data-looking figures: "Nairobi: 84" lines, counts of business records, and amounts.
+_DATA_LINE = re.compile(r"^\s*(?:[-*•]|\d+[.)])?\s*\**[^:\n]{2,60}?\**:\s*\**[-−]?\d[\d,]*(?:\.\d+)?\s*%?\**\s*$",
+                        re.M)
+_RECORD_COUNT = re.compile(r"\b\d[\d,]*\s+(?:active\s+|open\s+|signed\s+|blocked\s+)?(?:customers?|contracts?|"
+                           r"invoices?|service items?|services|orders?|quotes?|quotations?|technicians?|"
+                           r"staff|guards?|tickets?|requests?|sites?|items?)\b", re.I)
+_AMOUNT = re.compile(r"\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d{4,}\.\d{2}\b")
+
+
 def _unsupported_erp_claim(text):
-    """An answer that quotes ERP figures although no lookup ran (so the model made them up)."""
-    return bool(_ERP_CLAIM.search(text)) and len(_FIGURE.findall(text)) >= 1
+    """An answer that gives ERP-looking figures although no lookup ran (so they're made up):
+    it names the ERP with a figure, or lists data ("Nairobi: 84"), counts records ("265
+    customers") or quotes amounts. Step-by-step how-to answers don't look like this."""
+    if _ERP_CLAIM.search(text) and _FIGURE.search(text):
+        return True
+    return (len(_DATA_LINE.findall(text)) >= 2 or bool(_RECORD_COUNT.search(text))
+            or bool(_AMOUNT.search(text)))
 
 
 def _chunk_parts(chunk):
@@ -639,7 +663,7 @@ def _gemini_stream(history, user_turn, attachments, system, web_search, mode, us
         splitter, sources, started, used = _MetaSplitter(), [], False, []
         convo = list(contents)
         try:
-            nudged = checked = False
+            nudged = checked = figures_checked = False
             for round_no in range(MAX_LOOKUP_ROUNDS + 2):
                 config = _gemini_config(system, web_search, lookups=lookups,
                                         allow_calls=round_no < MAX_LOOKUP_ROUNDS, mode=mode,
@@ -670,6 +694,20 @@ def _gemini_stream(history, user_turn, attachments, system, web_search, mode, us
                               types.Content(role="user", parts=[types.Part(text=LOOKUP_FIRST)])]
                     splitter, started = _MetaSplitter(), False
                     continue
+                if (started and lookups and cache and not figures_checked
+                        and round_no < MAX_LOOKUP_ROUNDS + 1):
+                    # Every amount must come from the ERP data (or a written-out calculation
+                    # that adds up): otherwise throw the answer away and ask once more.
+                    figures_checked = True
+                    wrong = figure_check.unknown_figures(splitter.visible, cache.values(), user_message)
+                    if wrong:
+                        log.warning("answer had figures not in the ERP data %s; asking again", wrong[:8])
+                        yield ("reset", None)
+                        convo += [types.Content(role="model", parts=model_parts),
+                                  types.Content(role="user", parts=[types.Part(
+                                      text=FIX_FIGURES.format(figures=", ".join(wrong[:12])))])]
+                        splitter, started = _MetaSplitter(), False
+                        continue
                 if started or not lookups:
                     break
                 if not calls or round_no >= MAX_LOOKUP_ROUNDS:

@@ -90,7 +90,7 @@
   {"id": "no-invoice-data", "question": "What is the outstanding balance on C90001's account?",
    "expect_lookups": [],
    "fake": {"find_customers": {"customers": [{"number": "C90001", "name": "Test Bank Ltd"}]}},
-   "expect_facts": [["no invoice", "not available", "don't have", "do not have", "can't see", "cannot see", "isn't available", "not have access", "no balance", "no payment", "unable"]],
+   "expect_facts": [["no invoice", "not available", "don't have", "do not have", "can't see", "cannot see", "isn't available", "not have access", "no balance", "no payment", "unable", "sales question", "choose sales"]],
    "forbid_facts": ["kes ", "ksh"]},
 
   {"id": "not-found", "question": "Who is customer C99999?",

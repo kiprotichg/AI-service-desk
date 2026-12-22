@@ -694,6 +694,16 @@ like Render. `ERP_DRIVER=pyodbc` or `ERP_DRIVER=pymssql` forces one; the default
 **Speed:** answers that use a lookup take a few seconds longer, about 5–10 s. Gemini
 asks for the data, the lookup itself takes about 0.1 s, then Gemini writes the answer.
 
+**Exact figures** (`app/services/figure_check.py`):
+- After an answer that used ERP lookups, every amount in it is checked against what the
+  lookups returned. A figure that isn't in the data (a line price swapped for the total, a
+  sum the model worked out wrongly) makes the answer get rewritten once, with the wrong
+  figures named. A calculation written out ("45,000 + 3,500 = 48,500") counts when its
+  numbers are in the data and the result is right. Counts under 100, years and numbers
+  from the question aren't checked.
+- An answer that looks like data ("Nairobi: 84" lines, "265 customers", amounts) but ran
+  no lookup is thrown away, and the model is told to look the data up first.
+
 **Measuring accuracy (scored test set):**
 - `backend/evals/erp_questions.json` has 18 ERP questions. These include single facts,
   counts, rankings, places, trends, a combined question, a "not found" question and an
